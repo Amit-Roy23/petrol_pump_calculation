@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { BookOpen, ChevronDown, HandCoins, Lock, MessageCircle, Pencil, Phone, Plus, RotateCcw, Search, Trash2, UserPlus } from 'lucide-react';
 import { WA_GREEN, WhatsAppReminder, remindedAgo } from '../components/WhatsAppReminder';
 import { useStore } from '../lib/store';
-import { customerBalances, customerHasHistory, customerLedger, editSheetDue, liveCustomers, type LedgerLine } from '../lib/compute';
+import { customerBalances, customerHasHistory, customerLedger, editSheetDue, getShifts, liveCustomers, type LedgerLine } from '../lib/compute';
 import type { Customer, DueReceipt } from '../lib/types';
 import { cn, dateLabel, paiseToInput, parseAmountExpr, rupee, todayISO, uid } from '../lib/util';
 import { Card, Empty, Field, Modal, Segmented, Stat } from '../components/ui';
@@ -34,7 +34,10 @@ export default function Dues() {
   const list = customers.filter((c) => (c.name + c.phone + c.vehicle).toLowerCase().includes(needle)).sort((a, b) => bal(b.id) - bal(a.id));
   const outstanding = customers.reduce((a, c) => a + Math.max(0, bal(c.id)), 0);
   const today = todayISO();
-  const receivedToday = data.receipts.filter((r) => r.date === today && r.mode !== 'credit').reduce((a, b) => a + b.amountPaise, 0);
+  // Payments on the Dues page plus deposits taken by attendants on today's shifts.
+  const sheetDepositsToday = Object.values(data.days[today]?.sheets ?? {}).reduce((a, sh) => a + getShifts(sh).reduce((x, s) => x + (s.deposits ?? []).reduce((y, d) => y + d.amountPaise, 0), 0), 0);
+  const receivedToday = data.receipts.filter((r) => r.date === today && r.mode !== 'credit').reduce((a, b) => a + b.amountPaise, 0) + sheetDepositsToday;
+  const advanceHeld = customers.reduce((a, c) => a + Math.max(0, -bal(c.id)), 0);
 
   const saveCustomer = (c: Customer) => {
     const name = c.name.trim();
@@ -98,9 +101,10 @@ export default function Dues() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:gap-4">
+      <div className={cn('grid grid-cols-2 gap-3 sm:gap-4', advanceHeld > 0 && 'sm:grid-cols-3')}>
         <Stat label={t('totalOutstanding')} value={rupee(outstanding)} accent="bg-warn" sub={`${owing.length} / ${customers.length} ${t('duesTitle').toLowerCase()}`} />
         <Stat label={`${t('received')} · ${t('today')}`} value={rupee(receivedToday)} accent="bg-ok" />
+        {advanceHeld > 0 && <Stat label={t('advanceBalance')} value={rupee(advanceHeld)} accent="bg-cng" />}
       </div>
 
       {customers.length > 0 && (
@@ -138,8 +142,8 @@ export default function Dues() {
                   </button>
                   <div className="flex items-start gap-2">
                     <div className="text-right">
-                      <div className="label mb-0">{t('balance')}</div>
-                      <div className={cn('num text-xl font-bold', b.balancePaise > 0 ? 'text-warn' : b.balancePaise < 0 ? 'text-ok' : 'text-ink-3')}>{rupee(b.balancePaise)}</div>
+                      <div className="label mb-0">{b.balancePaise < 0 ? t('advance') : t('balance')}</div>
+                      <div className={cn('num text-xl font-bold', b.balancePaise > 0 ? 'text-warn' : b.balancePaise < 0 ? 'text-ok' : 'text-ink-3')}>{rupee(Math.abs(b.balancePaise))}</div>
                     </div>
                   </div>
                 </div>
@@ -337,8 +341,14 @@ function EntryModal({ target, balance, onClose }: { target: EntryTarget; balance
       }
     >
       <div className="space-y-4">
-        <div className="rounded-xl bg-warn-soft px-4 py-3 text-sm">
-          {t('balance')}: <span className="num font-bold">{rupee(balance)}</span>
+        <div className={cn('rounded-xl px-4 py-3 text-sm', balance < 0 ? 'bg-ok-soft' : 'bg-warn-soft')}>
+          {balance < 0 ? t('advance') : t('balance')}: <span className="num font-bold">{rupee(Math.abs(balance))}</span>
+          {isPayment && paise && paise > 0 && (
+            <span className="text-ink-2">
+              {' → '}
+              {balance - paise < 0 ? `${t('advance')} ${rupee(paise - balance)}` : `${t('balance')} ${rupee(balance - paise)}`}
+            </span>
+          )}
         </div>
         {isSheet && target.kind === 'sheet' && (
           <p className="rounded-xl bg-sunk px-3 py-2 text-xs text-ink-2">
@@ -416,7 +426,7 @@ function LedgerModal({ customer, onClose, onEntry, onEdit }: { customer: Custome
   };
 
   const describe = (l: LedgerLine) => {
-    if (l.ref.type === 'sheet') return `${t('machine')} ${l.machine ?? ''}`;
+    if (l.ref.type === 'sheet') return l.kind === 'receipt' ? `${t('depositReceived')} · ${l.mode === 'online' ? t('online') : t('cash')} · ${t('machine')} ${l.machine ?? ''}` : `${t('machine')} ${l.machine ?? ''}`;
     if (l.mode === 'credit') return t('addDue');
     return `${t('received')} · ${l.mode === 'online' ? t('online') : t('cash')}`;
   };
@@ -473,7 +483,7 @@ function LedgerModal({ customer, onClose, onEntry, onEdit }: { customer: Custome
                     {l.kind === 'receipt' ? '−' : '+'}
                     {rupee(l.amountPaise)}
                   </td>
-                  <td className="num px-2 py-2 text-right font-semibold">{rupee(running)}</td>
+                  <td className={cn('num px-2 py-2 text-right font-semibold', running < 0 && 'text-ok')}>{running < 0 ? `${t('advance')} ${rupee(-running)}` : rupee(running)}</td>
                   <td className="whitespace-nowrap px-3 py-2 text-right">
                     {locked ? (
                       <Lock className="ml-auto h-3.5 w-3.5 text-ink-3" aria-label={t('dayLocked')} />

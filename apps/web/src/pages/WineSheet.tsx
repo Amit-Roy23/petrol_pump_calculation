@@ -12,7 +12,7 @@ import { LineItemsEditor, QuickAmountList } from '../components/EntryList';
 const intOf = (v: string) => Math.max(0, Math.floor(Number(v.replace(/\D/g, '')) || 0));
 
 export default function WineSheet() {
-  const { data, date, getWineDay, updateWineDay, update, t, toast } = useStore();
+  const { data, date, getWineDay, updateWineDay, update, t, toast, role } = useStore();
   const { day } = getWineDay(date);
   const calc = useMemo(() => computeWineDay(data, day), [data, day]);
   const st = wineSettings(data);
@@ -74,7 +74,7 @@ export default function WineSheet() {
           <button className="btn-ghost px-3" onClick={() => window.print()} aria-label={t('print')}>
             <Printer className="h-4 w-4" />
           </button>
-          <button className={cn('btn-ghost px-3', locked && 'border-warn text-warn')} onClick={() => setLocked(!locked)}>
+          <button className={cn('btn-ghost px-3', locked && 'border-warn text-warn')} onClick={() => setLocked(!locked)} disabled={locked && role === 'manager'}>
             {locked ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
             <span className="hidden sm:inline">{locked ? t('unlockDay') : t('lockDay')}</span>
           </button>

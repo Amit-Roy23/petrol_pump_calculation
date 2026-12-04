@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, ArrowRight, Banknote, CreditCard, QrCode, Receipt, Wallet, Lock, Plus, Printer, Smartphone, Trash2, Unlock, UserRound } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Receipt, Wallet, Lock, Plus, Printer, Smartphone, Trash2, Unlock, UserRound } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { staffFor } from '../lib/staff';
 import {
   addShift,
   computeDay,
+  denominationTotal,
   dayExpenseLines,
   ensureShifts,
   type DayCalc,
@@ -19,12 +20,13 @@ import {
 import type { AppData, Entry, MachineSheet, ShiftSheet } from '../lib/types';
 import { cn, litresFmt, parseAmountExpr, rupee, uid } from '../lib/util';
 import { Card, DateNav, DiffBadge, Lcd, MoneyInput, ProductTag, toneClass, Empty } from '../components/ui';
-import { LineItemsEditor, QuickAmountList } from '../components/EntryList';
+import { LineItemsEditor } from '../components/EntryList';
+import { ShiftBreakdown, ShiftEndModal, ShiftMoney } from '../components/ShiftParts';
 
 export const METHOD_ACCENTS = ['bg-diesel', 'bg-petrol', 'bg-brand', 'bg-ink'];
 
 export default function DaySheet() {
-  const { data, date, getDay, updateDay, update, t, toast } = useStore();
+  const { data, date, getDay, updateDay, update, t, toast, role } = useStore();
   const { day } = getDay(date);
   const calc = useMemo(() => computeDay(data, day), [data, day]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -67,7 +69,7 @@ export default function DaySheet() {
           <button className="btn-ghost px-3" onClick={() => window.print()} aria-label={t('print')}>
             <Printer className="h-4 w-4" />
           </button>
-          <button className={cn('btn-ghost px-3', locked && 'border-warn text-warn')} onClick={() => setLocked(!locked)} title={locked ? t('unlockDay') : t('lockDay')}>
+          <button className={cn('btn-ghost px-3', locked && 'border-warn text-warn')} onClick={() => setLocked(!locked)} disabled={locked && role === 'manager'} title={locked ? (role === 'manager' ? t('managerNoAccess') : t('unlockDay')) : t('lockDay')}>
             {locked ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
             <span className="hidden sm:inline">{locked ? t('unlockDay') : t('lockDay')}</span>
           </button>
@@ -162,7 +164,7 @@ export default function DaySheet() {
 }
 
 function MachineSheetView({ calc, locked }: { calc: SheetCalc; locked: boolean }) {
-  const { data, date, updateDay, t, toast } = useStore();
+  const { data, date, updateDay, t, toast, role, userName } = useStore();
   const { machine } = calc;
   const settings = data.settings;
   const tol = settings.tolerancePaise;
@@ -176,7 +178,11 @@ function MachineSheetView({ calc, locked }: { calc: SheetCalc; locked: boolean }
   const shift = sc.shift;
   const multi = calc.shifts.length > 1;
   const methods = visibleMethods(settings, [shift]);
-  const methodName = (m: { name: string; nameBn: string }) => (settings.language === 'bn' && m.nameBn ? m.nameBn : m.name);
+  // A closed (ended / submitted) shift is read-only until it is reopened.
+  const closed = !!shift.submittedAt;
+  const shiftLocked = locked || closed;
+  const [ending, setEnding] = useState(false);
+  const closerName = role === 'manager' ? userName || t('roleManager') : t('roleAdmin');
 
   /** Edit the machine's day record (created on first edit). */
   const editSheet = (fn: (sheet: MachineSheet, draft: AppData) => void) =>
@@ -238,6 +244,12 @@ function MachineSheetView({ calc, locked }: { calc: SheetCalc; locked: boolean }
       }
       sh.staffId = st.id;
       sh.attendant = st.name;
+    });
+
+  const reopen = () =>
+    edit((s) => {
+      delete s.submittedAt;
+      delete s.submittedBy;
     });
 
   const templates = shiftTemplates(settings);
@@ -310,7 +322,7 @@ function MachineSheetView({ calc, locked }: { calc: SheetCalc; locked: boolean }
               {t('readingsTitle')} · <span className="text-brand">{machine.name}</span>
               {multi && <span className="text-ink-3"> · {sc.label}</span>}
             </div>
-            <WorkerInput key={shift.id} value={sc.staffName} disabled={locked} onCommit={setWorker} />
+            <WorkerInput key={shift.id} value={sc.staffName} disabled={shiftLocked} onCommit={setWorker} />
           </div>
 
           {/* Shift details */}
@@ -319,7 +331,7 @@ function MachineSheetView({ calc, locked }: { calc: SheetCalc; locked: boolean }
             <select
               className="input w-auto py-1.5 text-sm"
               value={shift.templateId}
-              disabled={locked}
+              disabled={shiftLocked}
               onChange={(e) =>
                 edit((sh) => {
                   const tpl = templates.find((x) => x.id === e.target.value);
@@ -340,10 +352,10 @@ function MachineSheetView({ calc, locked }: { calc: SheetCalc; locked: boolean }
                 </option>
               ))}
             </select>
-            <input type="time" className="input num w-auto py-1.5 text-sm" value={shift.start} disabled={locked} onChange={(e) => edit((sh) => (sh.start = e.target.value))} aria-label={t('shiftStart')} />
+            <input type="time" className="input num w-auto py-1.5 text-sm" value={shift.start} disabled={shiftLocked} onChange={(e) => edit((sh) => (sh.start = e.target.value))} aria-label={t('shiftStart')} />
             <span className="text-ink-3">–</span>
-            <input type="time" className="input num w-auto py-1.5 text-sm" value={shift.end} disabled={locked} onChange={(e) => edit((sh) => (sh.end = e.target.value))} aria-label={t('shiftEnd')} />
-            {multi && !locked && (
+            <input type="time" className="input num w-auto py-1.5 text-sm" value={shift.end} disabled={shiftLocked} onChange={(e) => edit((sh) => (sh.end = e.target.value))} aria-label={t('shiftEnd')} />
+            {multi && !shiftLocked && (
               <button className="btn-quiet ml-auto px-2 text-xs hover:text-bad" onClick={onRemoveShift}>
                 <Trash2 className="h-3.5 w-3.5" /> {t('removeShift')}
               </button>
@@ -360,7 +372,7 @@ function MachineSheetView({ calc, locked }: { calc: SheetCalc; locked: boolean }
 
           <div className="divide-y divide-line bg-surface/80">
             {sc.rows.map((row) => (
-              <NozzleRowView key={row.nozzle.id} row={row} locked={locked} onChange={setReading} />
+              <NozzleRowView key={row.nozzle.id} row={row} locked={shiftLocked} onChange={setReading} />
             ))}
           </div>
 
@@ -390,119 +402,67 @@ function MachineSheetView({ calc, locked }: { calc: SheetCalc; locked: boolean }
         {/* Collections */}
         <div className="space-y-4">
           <Card className="p-4 sm:p-5">
-            <div className="mb-3 font-display font-bold">
-              {t('collectionsTitle')}
-              {multi && <span className="text-ink-3"> · {sc.label}</span>}
-            </div>
-
-            <div className="mb-5">
-              <span className="label flex items-center gap-1.5">
-                <Banknote className="h-3.5 w-3.5" /> {t('cash')}
-              </span>
-              <MoneyInput key={shift.id} value={shift.cashPaise} disabled={locked} onCommit={(v) => edit((s) => (s.cashPaise = v))} className="[&_input]:py-3 [&_input]:text-lg [&_input]:font-bold" ariaLabel={t('cash')} />
-              <span className="mt-1 block text-[11px] text-ink-3">{t('cashHint')}</span>
-            </div>
-
-            <div className="space-y-3">
-              <QuickAmountList
-                key={`on-${shift.id}`}
-                title={t('online')}
-                icon={<Smartphone className="h-4 w-4" />}
-                accent="bg-cng"
-                entries={shift.online}
-                disabled={locked}
-                onChange={(next) => edit((s) => (s.online = next))}
-              />
-              <QuickAmountList
-                key={`card-${shift.id}`}
-                title={t('card')}
-                icon={<CreditCard className="h-4 w-4" />}
-                accent="bg-premium"
-                entries={shift.card}
-                disabled={locked}
-                onChange={(next) => edit((s) => (s.card = next))}
-              />
-              {methods.map((m, i) => (
-                <QuickAmountList
-                  key={`${m.id}-${shift.id}`}
-                  title={methodName(m)}
-                  icon={<QrCode className="h-4 w-4" />}
-                  accent={METHOD_ACCENTS[i % METHOD_ACCENTS.length]}
-                  entries={shift.extra?.[m.id] ?? []}
-                  disabled={locked}
-                  onChange={(next) => edit((s) => (s.extra = { ...(s.extra ?? {}), [m.id]: next }))}
-                />
-              ))}
-              <DueEditor key={`due-${shift.id}`} dues={shift.dues} locked={locked} onChange={(next) => edit((s) => (s.dues = next))} />
-              <div className="rounded-xl border border-line bg-sunk/60 p-3">
-                <div className="mb-1 flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-sm font-bold">
-                    <span className="grid h-7 w-7 place-items-center rounded-lg bg-bad text-white">
-                      <Receipt className="h-4 w-4" />
-                    </span>
-                    {t('shiftExpenses')}
-                  </div>
-                  <div className="num text-base font-bold">{rupee(sc.shiftExpensesPaise)}</div>
-                </div>
-                <p className="mb-2 text-[11px] text-ink-3">{t('shiftExpensesHint')}</p>
-                <LineItemsEditor
-                  key={`exp-${shift.id}`}
-                  items={shift.expenses ?? []}
-                  disabled={locked}
-                  placeholder={t('expensePlaceholder')}
-                  onChange={(next) => edit((s) => (s.expenses = next))}
-                />
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="font-display font-bold">
+                {t('collectionsTitle')}
+                {multi && <span className="text-ink-3"> · {sc.label}</span>}
               </div>
-            </div>
-            <p className="mt-2 text-[11px] text-ink-3">{t('onlineHint')}</p>
-
-            <input
-              className="input mt-4 text-sm"
-              placeholder={t('remark')}
-              value={shift.remark}
-              disabled={locked}
-              onChange={(e) => edit((s) => (s.remark = e.target.value))}
-            />
-          </Card>
-
-          {/* Reconciliation for this shift */}
-          <Card className="overflow-hidden">
-            <div className="space-y-1.5 px-4 py-4 text-sm sm:px-5">
-              {[
-                [t('cash'), sc.cashPaise],
-                [t('online'), sc.onlinePaise],
-                [t('card'), sc.cardPaise],
-                ...methods.map((m) => [methodName(m), sc.extraPaise[m.id] ?? 0]),
-                [t('due'), sc.duePaise],
-                [t('shiftExpenses'), sc.shiftExpensesPaise],
-              ].map(([label, v]) => (
-                <div key={label as string} className="flex justify-between">
-                  <span className="text-ink-2">{label}</span>
-                  <span className="num">{rupee(v as number)}</span>
-                </div>
-              ))}
-              <div className="flex justify-between border-t border-dashed border-line pt-2 font-bold">
-                <span>{t('collected')}</span>
-                <span className="num">{rupee(sc.collectedPaise)}</span>
-              </div>
-              <div className="flex justify-between font-bold">
-                <span>{t('sale')}</span>
-                <span className="num">{rupee(sc.salePaise)}</span>
-              </div>
-            </div>
-            <div
-              className={cn(
-                'flex items-center justify-between gap-3 px-4 py-3 sm:px-5',
-                sc.diffPaise === 0 ? 'bg-ok-soft' : Math.abs(sc.diffPaise) <= tol ? 'bg-warn-soft' : 'bg-bad-soft'
+              {closed && (
+                <span className="chip bg-ok-soft text-ok">
+                  <Lock className="h-3.5 w-3.5" /> {t('shiftClosed')}
+                </span>
               )}
-            >
-              <span className="text-sm font-semibold">
-                {sc.complete ? t('status') : t('incomplete')}
-                {sc.staffName && <span className="font-normal text-ink-2"> · {sc.staffName}</span>}
-              </span>
-              {sc.salePaise > 0 || sc.collectedPaise > 0 ? <DiffBadge paise={sc.diffPaise} tolerance={tol} size="lg" /> : <span className="text-sm text-ink-3">—</span>}
+            </div>
+            <ShiftMoney shift={shift} sc={sc} settings={settings} methods={methods} locked={shiftLocked} edit={(fn) => edit((s) => fn(s))} twoUp="grid-cols-1" />
+            <p className="mt-2 text-[11px] text-ink-3">{t('onlineHint')}</p>
+          </Card>
+
+          {/* Reconciliation for this shift + shift end */}
+          <Card className="overflow-hidden">
+            <ShiftBreakdown sc={sc} methods={methods} settings={settings} />
+            <div className="no-print flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3 sm:px-5">
+              {closed ? (
+                <>
+                  <span className="text-xs text-ink-2">
+                    {t('shiftClosedBy')} <b>{shift.submittedBy ?? sc.staffName}</b> · {clock(shift.submittedAt!)}
+                  </span>
+                  {!locked && (
+                    <button className="btn-ghost px-3 text-sm" onClick={reopen}>
+                      <Unlock className="h-4 w-4" /> {t('reopenShift')}
+                    </button>
+                  )}
+                </>
+              ) : (
+                !locked && (
+                  <button className="btn-primary ml-auto" onClick={() => setEnding(true)} disabled={sc.salePaise === 0 && sc.collectedPaise === 0}>
+                    <Lock className="h-4 w-4" /> {t('endShift')}
+                  </button>
+                )
+              )}
             </div>
           </Card>
+          {ending && (
+            <ShiftEndModal
+              sc={sc}
+              machineName={machine.name}
+              methods={methods}
+              settings={settings}
+              requireComplete={false}
+              onClose={() => setEnding(false)}
+              onConfirm={(notes) => {
+                edit((s) => {
+                  if (notes) {
+                    s.cashNotes = notes;
+                    s.cashPaise = denominationTotal(notes);
+                  }
+                  s.submittedAt = new Date().toISOString();
+                  s.submittedBy = closerName;
+                });
+                setEnding(false);
+                toast(`${t('shiftClosed')} · ${sc.label}`, 'ok');
+              }}
+            />
+          )}
         </div>
       </div>
 

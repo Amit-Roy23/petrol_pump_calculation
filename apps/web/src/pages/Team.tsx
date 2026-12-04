@@ -94,7 +94,10 @@ export default function Team() {
             {list.map((s) => (
               <div key={s.id} className={cn('flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-5', !s.active && 'opacity-55')}>
                 <div className="min-w-[160px] flex-1">
-                  <div className="font-display text-base font-bold">{s.name}</div>
+                  <div className="font-display text-base font-bold">
+                    {s.name}
+                    {s.role === 'manager' && <span className="chip ml-2 bg-brand-soft align-middle text-[10px] text-brand">{t('roleManager')}</span>}
+                  </div>
                   <div className="flex flex-wrap items-center gap-x-3 text-xs text-ink-3">
                     {s.phone ? (
                       <span className="num">

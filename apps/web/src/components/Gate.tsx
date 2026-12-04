@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CloudOff, CloudUpload, Cloud, HardDrive, KeyRound, Loader2, ServerCrash, ShieldCheck, TriangleAlert, UserRound } from 'lucide-react';
+import { BriefcaseBusiness, CloudOff, CloudUpload, Cloud, HardDrive, KeyRound, Loader2, ServerCrash, ShieldCheck, TriangleAlert, UserRound } from 'lucide-react';
 import { StaffLogin } from '../pages/Punch';
 import { useStore, type SyncStatus } from '../lib/store';
 import { ApiError } from '../lib/api';
@@ -46,7 +46,7 @@ export function SetupNeeded({ missing }: { missing: string[] }) {
 
 export function Login() {
   const { t, login, data } = useStore();
-  const [tab, setTab] = useState<'admin' | 'staff'>('admin');
+  const [tab, setTab] = useState<'admin' | 'manager' | 'staff'>('admin');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -71,10 +71,11 @@ export function Login() {
           <h1 className="mt-5 font-display text-2xl font-extrabold tracking-tight">{data.settings.stationName || t('loginTitle')}</h1>
           <p className="mt-1 text-sm text-ink-3">{data.settings.language === 'bn' ? 'দৈনিক মিটার ও কালেকশন খাতা' : 'Daily meter & collection ledger'}</p>
           {/* Who is logging in */}
-          <div className="mt-5 grid grid-cols-2 gap-1 rounded-xl border border-line bg-sunk p-1" role="tablist">
+          <div className="mt-5 grid grid-cols-3 gap-1 rounded-xl border border-line bg-sunk p-1" role="tablist">
             {(
               [
                 ['admin', t('adminTab'), ShieldCheck],
+                ['manager', t('roleManager'), BriefcaseBusiness],
                 ['staff', t('staffTab'), UserRound],
               ] as const
             ).map(([k, label, Icon]) => (
@@ -89,7 +90,7 @@ export function Login() {
               </button>
             ))}
           </div>
-          <p className="mt-3 text-xs text-ink-3">{tab === 'admin' ? t('adminLoginHint') : t('staffLoginHint')}</p>
+          <p className="mt-3 text-xs text-ink-3">{tab === 'admin' ? t('adminLoginHint') : tab === 'manager' ? t('managerHint') : t('staffLoginHint')}</p>
         </div>
         <div className="bg-surface px-6 pb-6 pt-4 sm:px-8 sm:pb-8">
           {tab === 'admin' ? (
@@ -118,8 +119,10 @@ export function Login() {
                 {busy ? t('signingIn') : t('signIn')}
               </button>
             </form>
+          ) : tab === 'manager' ? (
+            <StaffLogin key="manager" bare manager onDone={() => (window.location.hash = '#/')} />
           ) : (
-            <StaffLogin bare onDone={() => (window.location.hash = '#/punch')} />
+            <StaffLogin key="staff" bare onDone={() => (window.location.hash = '#/punch')} />
           )}
         </div>
       </div>

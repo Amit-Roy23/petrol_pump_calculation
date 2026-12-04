@@ -152,6 +152,23 @@ export default function Closing() {
                 onChange={(next) => updateDay(date, (d) => (d.closing.expenses = next))}
               />
             </div>
+            {(calc.shiftOtherInPaise > 0 || calc.shiftDepositPaise > 0) && (
+              <div className="mt-3 space-y-0.5 rounded-xl bg-ok-soft/60 px-3 py-2.5 text-xs text-ink-2">
+                {calc.shiftOtherInPaise > 0 && (
+                  <div className="flex justify-between font-semibold">
+                    <span>{t('otherCashIn')}</span>
+                    <span className="num">{rupee(calc.shiftOtherInPaise)}</span>
+                  </div>
+                )}
+                {calc.shiftDepositPaise > 0 && (
+                  <div className="flex justify-between font-semibold">
+                    <span>{t('depositReceived')}</span>
+                    <span className="num">{rupee(calc.shiftDepositPaise)}</span>
+                  </div>
+                )}
+                <div className="text-ink-3">{t('takenInShiftNote')}</div>
+              </div>
+            )}
             {calc.shiftExpensesPaise > 0 && (
               <div className="mt-3 rounded-xl bg-sunk/70 px-3 py-2.5 text-xs text-ink-2">
                 <div className="flex justify-between font-semibold">

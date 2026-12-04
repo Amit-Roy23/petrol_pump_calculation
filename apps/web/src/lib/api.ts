@@ -55,6 +55,20 @@ export const tokenStore = {
   },
 };
 
+export type Role = 'owner' | 'manager';
+
+/** Who the saved ledger token belongs to (the server checks it; this only drives the UI). */
+export function tokenRole(token: string | null): { role: Role; staffId?: string } {
+  try {
+    const body = token?.split('.')[0];
+    if (!body) return { role: 'owner' };
+    const json = JSON.parse(atob(body.replace(/-/g, '+').replace(/_/g, '/'))) as { role?: string; sid?: string };
+    return json.role === 'manager' ? { role: 'manager', staffId: json.sid } : { role: 'owner' };
+  } catch {
+    return { role: 'owner' };
+  }
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = tokenStore.get();
   const res = await fetch(`/api/${path}`, {

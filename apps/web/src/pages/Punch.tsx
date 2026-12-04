@@ -127,8 +127,8 @@ function errorText(e: unknown, t: (k: never) => string): string {
 }
 
 /** Staff login form – used on the punch page and the main login page's Staff tab. */
-export function StaffLogin({ onDone, bare }: { onDone: () => void; bare?: boolean }) {
-  const { t } = useStore();
+export function StaffLogin({ onDone, bare, manager }: { onDone: () => void; bare?: boolean; manager?: boolean }) {
+  const { t, loginWithToken } = useStore();
   const [phone, setPhone] = useState('');
   const [pin, setPin] = useState('');
   const [busy, setBusy] = useState(false);
@@ -138,8 +138,14 @@ export function StaffLogin({ onDone, bare }: { onDone: () => void; bare?: boolea
     setBusy(true);
     setError('');
     try {
-      const r = await attendanceApi.staffLogin(phone, pin);
-      staffSession.set(r.token, r.staff.name);
+      if (manager) {
+        // Managers get the ledger itself (with owner-only parts hidden).
+        const r = await attendanceApi.managerLogin(phone, pin);
+        await loginWithToken(r.token);
+      } else {
+        const r = await attendanceApi.staffLogin(phone, pin);
+        staffSession.set(r.token, r.staff.name);
+      }
       onDone();
     } catch (err) {
       setError(errorText(err, t as never));
@@ -156,7 +162,7 @@ export function StaffLogin({ onDone, bare }: { onDone: () => void; bare?: boolea
             <h1 className="mt-5 font-display text-2xl font-extrabold tracking-tight">{t('punchTitle')}</h1>
           </>
         )}
-        <p className={cn('text-sm text-ink-2', !bare && 'mt-1.5')}>{t('punchLoginHint')}</p>
+        <p className={cn('text-sm text-ink-2', !bare && 'mt-1.5')}>{manager ? t('managerLoginHint') : t('punchLoginHint')}</p>
         <label className="mt-5 block">
           <span className="label">{t('customerPhoneLabel')}</span>
           <input className="input num text-lg" inputMode="tel" autoComplete="tel" placeholder="98765 43210" value={phone} onChange={(e) => setPhone(e.target.value)} autoFocus={!bare} />

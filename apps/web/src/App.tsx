@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { HashRouter, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { BarChart3, Flame, Fuel, Gauge, HandCoins, Home, Fingerprint, Package, Settings as SettingsIcon, ShoppingCart, Users, Wallet, Wine } from 'lucide-react';
+import { BarChart3, BriefcaseBusiness, Flame, LogOut, Fuel, Gauge, HandCoins, Home, Fingerprint, Package, Settings as SettingsIcon, ShoppingCart, Users, Wallet, Wine } from 'lucide-react';
 import { useStore } from './lib/store';
 import { cn } from './lib/util';
 import type { TKey } from './lib/i18n';
@@ -165,13 +165,22 @@ function StaffShell() {
 }
 
 function Shell() {
-  const { data, t, cloud, business } = useStore();
+  const { data, t, cloud, business, role, userName, logout } = useStore();
   const { pathname } = useLocation();
+  const manager = role === 'manager';
+  // Settings and the team (PINs, roles) are the owner's alone.
+  const ownerLinks = manager ? [] : [{ to: '/team', key: 'teamTitle' as TKey, icon: Fingerprint }, { to: '/settings', key: 'navSettings' as TKey, icon: SettingsIcon }];
+  const managerChip = manager && (
+    <button className="chip border border-line bg-surface px-2.5 py-1 text-ink-2 hover:text-bad" onClick={() => confirm(t('signOut') + '?') && logout()} title={t('signOut')}>
+      <BriefcaseBusiness className="h-3.5 w-3.5" /> <span className="max-w-[96px] truncate">{userName || t('roleManager')}</span> <LogOut className="h-3.5 w-3.5" />
+    </button>
+  );
   useThemeSync();
   useBusinessFromRoute();
   const isLpg = business === 'lpg';
   const isWine = business === 'wine';
   const nav = isLpg ? LPG_NAV : isWine ? WINE_NAV : NAV;
+  const bottomNav = business === 'petrol' || manager ? nav : [...nav, { to: '/settings', key: 'navSettings' as TKey, icon: SettingsIcon }];
   const title = isLpg ? lpgSettings(data).businessName : isWine ? wineSettings(data).shopName : data.settings.stationName;
 
   // Staff punch page works on its own login – never behind the owner login.
@@ -202,7 +211,7 @@ function Shell() {
         </div>
         <BusinessToggle className="mt-6" />
         <nav className="mt-4 flex flex-col gap-1">
-          {[...nav, { to: '/team', key: 'teamTitle' as TKey, icon: Fingerprint }, { to: '/settings', key: 'navSettings' as TKey, icon: SettingsIcon }].map(({ to, key, icon: Icon }) => (
+          {[...nav, ...ownerLinks].map(({ to, key, icon: Icon }) => (
             <NavLink
               key={to}
               to={to}
@@ -221,6 +230,7 @@ function Shell() {
         </nav>
         <div className="mt-auto space-y-2 rounded-xl border border-dashed border-line p-3 text-xs leading-relaxed text-ink-3">
           <SyncBadge />
+          {managerChip}
           {cloud.mode === 'local' && <div>{t('savedLocal')}</div>}
         </div>
       </aside>
@@ -235,12 +245,18 @@ function Shell() {
           <BusinessToggle compact className="shrink-0" />
           <div className="flex items-center gap-1">
           <SyncBadge compact />
-          <NavLink to="/team" className={({ isActive }) => cn('btn-quiet px-2', isActive && 'bg-sunk text-ink')} aria-label={t('teamTitle')} title={t('teamTitle')}>
-            <Fingerprint className="h-5 w-5" />
-          </NavLink>
-          <NavLink to="/settings" className={({ isActive }) => cn('btn-quiet', isActive && 'bg-sunk text-ink')} aria-label={t('navSettings')}>
-            <SettingsIcon className="h-5 w-5" />
-          </NavLink>
+          {manager ? (
+            managerChip
+          ) : (
+            <>
+              <NavLink to="/team" className={({ isActive }) => cn('btn-quiet px-2', isActive && 'bg-sunk text-ink')} aria-label={t('teamTitle')} title={t('teamTitle')}>
+                <Fingerprint className="h-5 w-5" />
+              </NavLink>
+              <NavLink to="/settings" className={({ isActive }) => cn('btn-quiet', isActive && 'bg-sunk text-ink')} aria-label={t('navSettings')}>
+                <SettingsIcon className="h-5 w-5" />
+              </NavLink>
+            </>
+          )}
           </div>
         </header>
 
@@ -258,8 +274,8 @@ function Shell() {
             <Route path="/wine/sell" element={<WineSell />} />
             <Route path="/wine/stock" element={<WineStock />} />
             <Route path="/wine/reports" element={<WineReports />} />
-            <Route path="/team" element={<Team />} />
-            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/team" element={manager ? <Dashboard /> : <Team />} />
+            <Route path="/settings" element={manager ? <Dashboard /> : <SettingsPage />} />
             <Route path="*" element={<Dashboard />} />
           </Routes>
         </main>
@@ -267,8 +283,8 @@ function Shell() {
 
       {/* Mobile bottom nav */}
       <nav className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
-        <div className={cn('mx-auto grid max-w-lg', isLpg ? 'grid-cols-3' : isWine ? 'grid-cols-5' : 'grid-cols-6')}>
-          {(business === 'petrol' ? NAV : [...nav, { to: '/settings', key: 'navSettings' as TKey, icon: SettingsIcon }]).map(({ to, key, short, icon: Icon }) => (
+        <div className="mx-auto grid max-w-lg" style={{ gridTemplateColumns: `repeat(${bottomNav.length}, minmax(0, 1fr))` }}>
+          {bottomNav.map(({ to, key, short, icon: Icon }) => (
             <NavLink
               key={to}
               to={to}
