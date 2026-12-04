@@ -48,7 +48,11 @@ export interface Staff {
   pinHash?: string;
   /** Parts of the business this person works in (absent = petrol only). */
   businesses?: Business[];
+  /** manager = logs in to the main app (no settings / logins / unlocking days); default staff. */
+  role?: StaffRole;
 }
+
+export type StaffRole = 'staff' | 'manager';
 
 /** Pump location for checking punches are made at the pump. */
 export interface AttendanceSettings {
@@ -78,6 +82,8 @@ export interface Settings {
   theme: ThemePref;
   /** Optional for data saved before this field existed – see paymentMethods(). */
   paymentMethods?: PaymentMethod[];
+  /** 2 = the method list already includes UFILL (older lists get it added once). */
+  methodsVersion?: number;
   /** Optional for older data – see staffList() / shiftTemplates(). */
   staff?: Staff[];
   shiftTemplates?: ShiftTemplate[];
@@ -101,8 +107,10 @@ export interface Entry {
   id: string;
   amountPaise: number;
   note?: string;
-  /** Only for due (credit) entries. */
+  /** Only for due (credit) and deposit entries. */
   customerId?: string;
+  /** Deposits only: how the customer paid (cash in hand or P.T.M/UPI). */
+  mode?: 'cash' | 'online';
 }
 
 /**
@@ -127,8 +135,17 @@ export interface ShiftSheet {
   extra?: Record<string, Entry[]>;
   /** Expenses the worker paid out of this shift's cash (tea, repairs …). */
   expenses?: LineItem[];
+  /** Money in the handed-over cash that isn't fuel sale (change float, oil sale …). */
+  otherIn?: LineItem[];
+  /** Customers paying towards their dues / advance during this shift. */
+  deposits?: Entry[];
+  /** Note count of the handed-over cash ("500" → 12 …, "coins" in rupees). */
+  cashNotes?: Record<string, number>;
+  /** P.T.M machine report period, HH:MM. */
+  ptmStart?: string;
+  ptmEnd?: string;
   remark: string;
-  /** Set when the worker pressed "Submit & close shift" in the staff app. */
+  /** Shift closed ("Submit & close shift" by staff, or "End shift" by owner / manager). */
   submittedAt?: string;
   submittedBy?: string;
   /** Last save from the staff app (the server uses it to never lose a staff save). */

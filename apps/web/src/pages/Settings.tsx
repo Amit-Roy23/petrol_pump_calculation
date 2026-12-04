@@ -198,6 +198,7 @@ export default function SettingsPage() {
               onClick={() =>
                 update((d) => {
                   d.settings.paymentMethods = [...paymentMethods(d.settings), { id: uid(), name: 'New', nameBn: '', active: true }];
+                  d.settings.methodsVersion = 2;
                 })
               }
             >
@@ -213,6 +214,7 @@ export default function SettingsPage() {
                 const list = paymentMethods(d.settings).map((x) => ({ ...x }));
                 fn(list.find((x) => x.id === m.id)!);
                 d.settings.paymentMethods = list;
+                d.settings.methodsVersion = 2;
               });
             return (
               <div key={m.id} className={cn('grid grid-cols-[1fr_1fr_auto] items-end gap-3 rounded-xl bg-sunk/60 p-3', !m.active && 'opacity-60')}>
@@ -235,6 +237,7 @@ export default function SettingsPage() {
                     onClick={() =>
                       update((d) => {
                         d.settings.paymentMethods = paymentMethods(d.settings).filter((x) => x.id !== m.id);
+                        d.settings.methodsVersion = 2;
                       })
                     }
                   >

@@ -6,7 +6,7 @@ import { createDay } from './compute';
 import { emptyData } from './seed';
 import { todayISO } from './util';
 import { dict, type TKey } from './i18n';
-import { api, ApiError, checkHealth, diff, fromServer, settingsKey, snapshotOf, tokenStore, type Patch, type SyncedState } from './api';
+import { api, ApiError, checkHealth, diff, fromServer, settingsKey, snapshotOf, tokenRole, tokenStore, type Patch, type Role, type SyncedState } from './api';
 
 const KEY = 'fuel-ledger:data:v1';
 const SYNCED_KEY = 'fuel-ledger:synced:v1';
@@ -113,7 +113,13 @@ interface Ctx {
   toasts: Toast[];
   cloud: CloudState;
   login: (password: string) => Promise<void>;
+  /** Sign in with a token from another login (the manager's phone + PIN). */
+  loginWithToken: (token: string) => Promise<void>;
   logout: () => void;
+  /** Owner (password) or manager (limited: no settings, team, deleting or unlocking). */
+  role: Role;
+  /** The manager's name, or '' for the owner. */
+  userName: string;
   syncNow: () => void;
 }
 
@@ -329,18 +335,31 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     };
   }, [cloud.mode, cloud.loaded, cloud.needLogin, refresh]);
 
-  const login = useCallback(
-    async (password: string) => {
-      const { token } = await api.login(password);
+  const [tokenRev, setTokenRev] = useState(0);
+  const loginWithToken = useCallback(
+    async (token: string) => {
       tokenStore.set(token);
+      setTokenRev((n) => n + 1);
       patchCloud({ needLogin: false, error: undefined });
       await pull(true);
     },
     [patchCloud, pull]
   );
+  const login = useCallback(
+    async (password: string) => {
+      const { token } = await api.login(password);
+      await loginWithToken(token);
+    },
+    [loginWithToken]
+  );
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const who = useMemo(() => tokenRole(tokenStore.get()), [tokenRev, cloud.needLogin]);
+  const role: Role = cloud.mode === 'cloud' ? who.role : 'owner';
+  const userName = role === 'manager' ? data.settings.staff?.find((s) => s.id === who.staffId)?.name ?? '' : '';
 
   const logout = useCallback(() => {
     tokenStore.set(null);
+    setTokenRev((n) => n + 1);
     setSynced(null);
     const blank = emptyData();
     blank.settings.language = dataRef.current.settings.language;
@@ -467,7 +486,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     toasts,
     cloud,
     login,
+    loginWithToken,
     logout,
+    role,
+    userName,
     syncNow: () => void refresh(),
   };
   return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>;

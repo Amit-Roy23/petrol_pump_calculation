@@ -23,8 +23,8 @@ export function checkPassword(candidate: unknown): boolean {
 export interface TokenPayload {
   exp: number;
   /** Absent on owner tokens issued before roles existed. */
-  role?: 'owner' | 'staff';
-  /** Staff id (staff tokens only). */
+  role?: 'owner' | 'staff' | 'manager';
+  /** Staff id (staff and manager tokens). */
   sid?: string;
   /** Start of the staff PIN hash – changing the PIN signs the staff member out. */
   ph?: string;
@@ -47,6 +47,11 @@ export function issueStaffToken(staffId: string, pinHash: string, now = Date.now
   return issue({ exp: expiry(now), role: 'staff', sid: staffId, ph: pinHash.slice(0, 12) });
 }
 
+/** Manager token: the ledger without settings, team, deleting or unlocking days. */
+export function issueManagerToken(staffId: string, pinHash: string, now = Date.now()): { token: string; expiresAt: number } {
+  return issue({ exp: expiry(now), role: 'manager', sid: staffId, ph: pinHash.slice(0, 12) });
+}
+
 /** Checks the signature and expiry; returns the payload or null. */
 export function readToken(token: string | undefined, now = Date.now()): TokenPayload | null {
   if (!token || !appPassword()) return null;
@@ -62,10 +67,10 @@ export function readToken(token: string | undefined, now = Date.now()): TokenPay
   }
 }
 
-/** Owner access only – staff tokens are rejected. */
+/** Owner access only – staff and manager tokens are rejected. */
 export function verifyToken(token: string | undefined, now = Date.now()): boolean {
   const p = readToken(token, now);
-  return !!p && p.role !== 'staff';
+  return !!p && (p.role === undefined || p.role === 'owner');
 }
 
 /** Same scheme the web app uses when the owner sets a PIN. */

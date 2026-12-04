@@ -19,10 +19,14 @@ function machine(id: string, name: string, readings: string[] = ['', '', '', '']
   };
 }
 
+/** UFILL – HPCL's digital fuel payment; added to older stations once. */
+export const UFILL = (): PaymentMethod => ({ id: 'ufill', name: 'UFILL', nameBn: 'ইউফিল', active: true });
+
 export function defaultPaymentMethods(): PaymentMethod[] {
   return [
     { id: 'ppm', name: 'PPM', nameBn: 'পিপিএম', active: true },
     { id: 'pps', name: 'PPS', nameBn: 'পিপিএস', active: true },
+    UFILL(),
   ];
 }
 
@@ -47,6 +51,7 @@ export function defaultSettings(): Settings {
     language: 'en',
     theme: 'system',
     paymentMethods: defaultPaymentMethods(),
+    methodsVersion: 2,
     staff: [],
     shiftTemplates: defaultShiftTemplates(),
   };

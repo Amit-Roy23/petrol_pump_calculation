@@ -210,6 +210,57 @@ describe('staff petrol work', () => {
     expect((await save(a, { date: TODAY, machineId: 'm1', shift: { id: 'sh1', cashPaise: 5 } })).status).toBe(409);
   });
 
+  it('saves note count, other cash in, deposits and P.T.M time – and hides them from other workers', async () => {
+    const a = await loginAs('9000000001', '1111');
+    const r = await save(a, {
+      date: TODAY,
+      machineId: 'm1',
+      shift: {
+        id: 'sh1',
+        cashPaise: 1, // the note count wins
+        cashNotes: { '500': 4, '100': 3, '7': 9, coins: 12.5, '20': -2 },
+        otherIn: [{ id: 'oi1', label: 'Lube', amountPaise: 15000 }, { id: 'oi0', label: 'zero', amountPaise: 0 }],
+        deposits: [
+          { id: 'dp1', amountPaise: 300000, customerId: 'c1', mode: 'online', note: 'Paid off' },
+          { id: 'dp2', amountPaise: 5000, customerId: 'new-9', mode: 'weird' },
+        ],
+        ptmStart: '06:05',
+        ptmEnd: '25:99',
+      },
+      newCustomers: [{ id: 'new-9', name: 'Mondal' }],
+    });
+    expect(r.status).toBe(200);
+    const sh = ((await store.day(TODAY)) as any).sheets.m1.shifts[0];
+    expect(sh.cashNotes).toEqual({ '500': 4, '100': 3, coins: 12.5 });
+    expect(sh.cashPaise).toBe(230000 + 1250);
+    expect(sh.otherIn).toEqual([{ id: 'oi1', label: 'Lube', amountPaise: 15000 }]);
+    expect(sh.deposits.map((d: any) => [d.customerId, d.mode])).toEqual([
+      ['c1', 'online'],
+      ['new-9', 'cash'],
+    ]);
+    expect(sh.ptmStart).toBe('06:05');
+    expect(sh.ptmEnd).toBe('');
+    // A deposit for a customer the server doesn't know is refused, like a due.
+    expect((await save(a, { date: TODAY, machineId: 'm1', shift: { id: 'sh1', deposits: [{ id: 'x', amountPaise: 1, customerId: 'ghost' }] } })).status).toBe(400);
+
+    const b = await loginAs('9000000002', '2222');
+    const seen = (await view(b)).body.day.sheets.m1.shifts[0];
+    expect(seen.otherIn ?? []).toEqual([]);
+    expect(seen.deposits ?? []).toEqual([]);
+    expect(seen.cashNotes).toBeUndefined();
+  });
+
+  it('UFILL is accepted even on a station whose method list predates it', async () => {
+    const a = await loginAs('9000000001', '1111');
+    await save(a, { date: TODAY, machineId: 'm1', shift: { id: 'sh1', extra: { ufill: [{ id: 'u1', amountPaise: 7000 }] } } });
+    expect(((await store.day(TODAY)) as any).sheets.m1.shifts[0].extra).toEqual({ ufill: [{ id: 'u1', amountPaise: 7000 }] });
+    const s = (await store.settings()) as any;
+    await store.apply({ settings: { ...s, paymentMethods: [{ id: 'ppm', name: 'PPM', nameBn: '', active: true }], methodsVersion: 2 } });
+    await save(a, { date: TODAY, machineId: 'm1', shift: { id: 'sh1', extra: { ufill: [{ id: 'u1', amountPaise: 7000 }] } } });
+    // The owner removed UFILL after it existed → no longer accepted.
+    expect(((await store.day(TODAY)) as any).sheets.m1.shifts[0].extra).toEqual({});
+  });
+
   it("an owner's stale push keeps the staff member's newer shift", async () => {
     const t = owner();
     const ownerDay = { date: TODAY, rates: { petrol: 10000 }, sheets: { m1: { machineId: 'm1', shifts: [{ id: 'blank', templateId: 'morning', label: 'Morning', start: '', end: '', staffId: '', attendant: '', readings: {}, cashPaise: 0, online: [], card: [], dues: [], remark: '' }] } }, closing: { denominations: {}, otherCash: [], expenses: [] }, locked: false };

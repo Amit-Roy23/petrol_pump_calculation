@@ -245,3 +245,88 @@ describe('staff attendance', () => {
     expect(distanceM({ lat: 22.5726, lng: 88.3639 }, { lat: 22.5726, lng: 88.3639 })).toBe(0);
   });
 });
+
+describe('manager login', () => {
+  let store: Store;
+  let att: ReturnType<typeof attendanceHandler>;
+  let data: ReturnType<typeof dataHandler>;
+
+  beforeEach(async () => {
+    process.env.MONGODB_URI = 'mongodb://example/fuel';
+    process.env.APP_PASSWORD = 'secret-pass';
+    store = memoryStore();
+    att = attendanceHandler(() => store);
+    data = dataHandler(() => store);
+    await store.apply({
+      settings: {
+        stationName: 'Demo',
+        products: [],
+        machines: [],
+        staff: [
+          { id: 'mg1', name: 'Bikash', phone: '9333333333', active: true, role: 'manager', pinHash: hashPin('mg1', '4321') },
+          { id: 'st1', name: 'Ramesh', phone: '9876543210', active: true, pinHash: hashPin('st1', '1234') },
+        ],
+      },
+      days: [
+        { date: '2026-11-19', rates: {}, sheets: {}, closing: {}, locked: true },
+        { date: '2026-11-20', rates: {}, sheets: {}, closing: {}, locked: false },
+      ],
+    });
+  });
+
+  const managerLogin = (phone: string, pin: string) => call(att, { method: 'POST', url: '/api/attendance?action=staff-login', body: { phone, pin, as: 'manager' } });
+
+  it('only staff marked as manager get a manager token', async () => {
+    const ok = await managerLogin('9333333333', '4321');
+    expect(ok.status).toBe(200);
+    expect(ok.body.role).toBe('manager');
+    expect((await managerLogin('9876543210', '1234')).status).toBe(403);
+    expect((await managerLogin('9333333333', '0000')).status).toBe(401);
+    // The manager token is not an owner token.
+    expect(verifyToken(ok.body.token)).toBe(false);
+  });
+
+  it('a manager reads the ledger without PIN hashes', async () => {
+    const { token } = (await managerLogin('9333333333', '4321')).body;
+    const r = await call(data, { token });
+    expect(r.status).toBe(200);
+    expect(r.body.settings.staff.every((s: any) => !s.pinHash || s.pinHash === '•')).toBe(true);
+    expect(Object.keys(r.body.days)).toEqual(expect.arrayContaining(['2026-11-19', '2026-11-20']));
+  });
+
+  it('a manager cannot change settings, delete days or touch a locked day', async () => {
+    const { token } = (await managerLogin('9333333333', '4321')).body;
+    const before = (await store.settings()) as any;
+    const r = await call(data, {
+      method: 'PUT',
+      token,
+      body: {
+        settings: { ...before, stationName: 'Hacked', products: [], machines: [] },
+        days: [
+          { date: '2026-11-19', rates: {}, sheets: {}, closing: {}, locked: false, note: 'unlock' },
+          { date: '2026-11-20', rates: {}, sheets: {}, closing: {}, locked: true },
+        ],
+        deleteDays: ['2026-11-20'],
+        customers: [{ id: 'c1', name: 'Pal Transport' }],
+      },
+    });
+    expect(r.status).toBe(200);
+    expect(r.body.merged).toBe(true);
+    expect(((await store.settings()) as any).stationName).toBe('Demo');
+    expect(((await store.day('2026-11-19')) as any).locked).toBe(true);
+    expect(((await store.day('2026-11-19')) as any).note).toBeUndefined();
+    // Allowed: closing (locking) an open day, and customers.
+    expect(((await store.day('2026-11-20')) as any).locked).toBe(true);
+    expect(await store.customers()).toHaveLength(1);
+  });
+
+  it('a manager can see punches but not delete them; demotion or a new PIN signs them out', async () => {
+    const { token } = (await managerLogin('9333333333', '4321')).body;
+    expect((await call(att, { url: '/api/attendance?action=list', token })).status).toBe(200);
+    expect((await call(att, { method: 'POST', url: '/api/attendance?action=delete&id=x', token })).status).toBe(403);
+    const s = (await store.settings()) as any;
+    s.staff[0].role = undefined;
+    await store.apply({ settings: s });
+    expect((await call(data, { token })).status).toBe(401);
+  });
+});

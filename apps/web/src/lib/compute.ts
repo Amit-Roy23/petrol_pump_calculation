@@ -1,6 +1,6 @@
 import { Decimal } from 'decimal.js';
 import { calculateNozzleLitres, calculateProductTotals, RoundingMode } from '@petrolpump/shared';
-import { defaultPaymentMethods, defaultShiftTemplates } from './seed';
+import { defaultPaymentMethods, defaultShiftTemplates, UFILL } from './seed';
 import type {
   AppData,
   PaymentMethod,
@@ -26,7 +26,10 @@ export const NOTE_VALUES = ['2000', '500', '200', '100', '50', '20', '10', '5', 
 
 /** Station's extra payment methods; older saved data gets the defaults (PPM, PPS). */
 export function paymentMethods(settings: Settings): PaymentMethod[] {
-  return settings.paymentMethods ?? defaultPaymentMethods();
+  const list = settings.paymentMethods ?? defaultPaymentMethods();
+  // Stations set up before UFILL existed get it once (owner can switch it off or delete it).
+  if ((settings.methodsVersion ?? 1) < 2 && !list.some((m) => m.id === 'ufill')) return [...list, UFILL()];
+  return list;
 }
 
 /** Methods to show on a sheet: active ones, plus any inactive one that already has slips. */
@@ -203,8 +206,19 @@ interface CalcCore {
   extraTotalPaise: number;
   /** Expenses the worker paid from the shift's cash – they account for missing cash. */
   shiftExpensesPaise: number;
-  /** Everything the worker accounts for: money + dues + expenses paid. */
+  /** Non-fuel money inside the handed-over cash / slips (other cash in). */
+  otherInPaise: number;
+  /** Customers' deposits towards dues taken during the shift (inside cash / P.T.M). */
+  depositPaise: number;
+  /**
+   * What the worker accounts for the fuel sold:
+   * cash + P.T.M + card + other methods + dues + expenses − other cash in − deposits.
+   */
   collectedPaise: number;
+  /** Cash the worker should hand over: sale + other in + deposits − slips − dues − expenses. */
+  expectedCashPaise: number;
+  /** Note count of the cash (0 when not counted). */
+  notesPaise: number;
   diffPaise: number;
   filledNozzles: number;
   hasError: boolean;
@@ -234,6 +248,8 @@ export interface SheetCalc {
   extraPaise: Record<string, number>;
   extraTotalPaise: number;
   shiftExpensesPaise: number;
+  otherInPaise: number;
+  depositPaise: number;
   collectedPaise: number;
   /** collected − sale. Negative = short, positive = excess. */
   diffPaise: number;
@@ -263,6 +279,10 @@ export interface DayCalc {
   expensesPaise: number;
   /** Expenses workers paid from their shift cash (meter sheet). */
   shiftExpensesPaise: number;
+  /** Non-fuel money workers took in during shifts (already inside their cash). */
+  shiftOtherInPaise: number;
+  /** Due deposits workers took during shifts (already inside their cash / P.T.M). */
+  shiftDepositPaise: number;
   /** All of today's expenses. */
   totalExpensesPaise: number;
   /** Today's sale minus all expenses. */
@@ -297,7 +317,9 @@ export function shiftWorked(sh: ShiftSheet): boolean {
     sh.card.length > 0 ||
     sh.dues.length > 0 ||
     Object.values(sh.extra ?? {}).some((x) => x.length > 0) ||
-    (sh.expenses ?? []).length > 0
+    (sh.expenses ?? []).length > 0 ||
+    (sh.otherIn ?? []).length > 0 ||
+    (sh.deposits ?? []).length > 0
   );
 }
 
@@ -430,7 +452,10 @@ function computeShift(data: AppData, day: DayRecord, machine: Machine, shift: Sh
   for (const [id, entries] of Object.entries(shift.extra ?? {})) extraPaise[id] = sumPaise(entries);
   const extraTotalPaise = Object.values(extraPaise).reduce((a, b) => a + b, 0);
   const shiftExpensesPaise = sumPaise(shift.expenses ?? []);
-  const collectedPaise = shift.cashPaise + onlinePaise + cardPaise + duePaise + extraTotalPaise + shiftExpensesPaise;
+  const otherInPaise = sumPaise(shift.otherIn ?? []);
+  const depositPaise = sumPaise(shift.deposits ?? []);
+  const collectedPaise = shift.cashPaise + onlinePaise + cardPaise + duePaise + extraTotalPaise + shiftExpensesPaise - otherInPaise - depositPaise;
+  const expectedCashPaise = salePaise + otherInPaise + depositPaise - onlinePaise - cardPaise - extraTotalPaise - duePaise - shiftExpensesPaise;
   const filledNozzles = rows.filter((r) => r.status === 'ok').length;
   return {
     shift,
@@ -447,7 +472,11 @@ function computeShift(data: AppData, day: DayRecord, machine: Machine, shift: Sh
     extraPaise,
     extraTotalPaise,
     shiftExpensesPaise,
+    otherInPaise,
+    depositPaise,
     collectedPaise,
+    expectedCashPaise,
+    notesPaise: denominationTotal(shift.cashNotes ?? {}),
     diffPaise: collectedPaise - salePaise,
     filledNozzles,
     hasError: rows.some((r) => r.status === 'error'),
@@ -510,6 +539,8 @@ export function computeSheet(data: AppData, day: DayRecord, machine: Machine): S
     extraPaise,
     extraTotalPaise: sum('extraTotalPaise'),
     shiftExpensesPaise: sum('shiftExpensesPaise'),
+    otherInPaise: sum('otherInPaise'),
+    depositPaise: sum('depositPaise'),
     collectedPaise,
     diffPaise: collectedPaise - salePaise,
     filledNozzles,
@@ -589,6 +620,8 @@ export function computeDay(data: AppData, day: DayRecord): DayCalc {
     otherCashPaise,
     expensesPaise,
     shiftExpensesPaise,
+    shiftOtherInPaise: add('otherInPaise'),
+    shiftDepositPaise: add('depositPaise'),
     totalExpensesPaise,
     netAfterExpensesPaise: salePaise - totalExpensesPaise,
     expectedCashPaise,
@@ -616,12 +649,22 @@ export function customerBalances(data: AppData): Map<string, CustomerBalance> {
   }
   for (const day of Object.values(data.days)) {
     for (const sheet of Object.values(day.sheets)) {
-      for (const d of getShifts(sheet).flatMap((sh) => sh.dues)) {
-        const b = d.customerId ? map.get(d.customerId) : undefined;
-        if (!b) continue;
-        b.salesPaise += d.amountPaise;
-        b.balancePaise += d.amountPaise;
-        if (!b.lastDate || day.date > b.lastDate) b.lastDate = day.date;
+      for (const sh of getShifts(sheet)) {
+        for (const d of sh.dues) {
+          const b = d.customerId ? map.get(d.customerId) : undefined;
+          if (!b) continue;
+          b.salesPaise += d.amountPaise;
+          b.balancePaise += d.amountPaise;
+          if (!b.lastDate || day.date > b.lastDate) b.lastDate = day.date;
+        }
+        // Deposit taken at the pump: pays off dues; more than owed becomes advance.
+        for (const d of sh.deposits ?? []) {
+          const b = d.customerId ? map.get(d.customerId) : undefined;
+          if (!b) continue;
+          b.receivedPaise += d.amountPaise;
+          b.balancePaise -= d.amountPaise;
+          if (!b.lastDate || day.date > b.lastDate) b.lastDate = day.date;
+        }
       }
     }
   }
@@ -643,7 +686,7 @@ export function customerBalances(data: AppData): Map<string, CustomerBalance> {
 
 /** Where a ledger line lives, so it can be edited or deleted. */
 export type LedgerRef =
-  | { type: 'sheet'; date: string; machineId: string; shiftId: string; entryId: string; locked: boolean }
+  | { type: 'sheet'; date: string; machineId: string; shiftId: string; entryId: string; locked: boolean; list?: 'dues' | 'deposits' }
   | { type: 'receipt'; id: string };
 
 export type LedgerLine = {
@@ -672,6 +715,18 @@ export function customerLedger(data: AppData, customerId: string): LedgerLine[] 
             note: d.note ?? '',
             machine,
             ref: { type: 'sheet', date: day.date, machineId: sheet.machineId, shiftId: sh.id, entryId: d.id, locked: day.locked },
+          });
+        }
+        for (const d of sh.deposits ?? []) {
+          if (d.customerId !== customerId) continue;
+          lines.push({
+            date: day.date,
+            kind: 'receipt',
+            amountPaise: d.amountPaise,
+            note: d.note ?? '',
+            machine,
+            mode: d.mode ?? 'cash',
+            ref: { type: 'sheet', date: day.date, machineId: sheet.machineId, shiftId: sh.id, entryId: d.id, locked: day.locked, list: 'deposits' },
           });
         }
       }
@@ -712,10 +767,11 @@ export function editSheetDue(draft: AppData, ref: Extract<LedgerRef, { type: 'sh
   if (!sheet) return false;
   const shifts = ensureShifts(sheet);
   const sh = shifts.find((x) => x.id === ref.shiftId) ?? shifts[0];
-  const i = sh.dues.findIndex((d) => d.id === ref.entryId);
+  const list = ref.list === 'deposits' ? (sh.deposits ??= []) : sh.dues;
+  const i = list.findIndex((d) => d.id === ref.entryId);
   if (i < 0) return false;
-  if (patch === null) sh.dues.splice(i, 1);
-  else sh.dues[i] = { ...sh.dues[i], ...patch };
+  if (patch === null) list.splice(i, 1);
+  else list[i] = { ...list[i], ...patch };
   day.updatedAt = new Date().toISOString();
   return true;
 }

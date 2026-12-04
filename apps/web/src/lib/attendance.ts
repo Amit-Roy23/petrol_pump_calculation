@@ -121,6 +121,7 @@ async function call<T>(action: string, opts: { token?: string | null; method?: s
 
 export const attendanceApi = {
   staffLogin: (phone: string, pin: string) => call<{ token: string; staff: { id: string; name: string; businesses: string[] } }>('staff-login', { method: 'POST', body: { phone, pin } }),
+  managerLogin: (phone: string, pin: string) => call<{ token: string; role: 'manager'; staff: { id: string; name: string } }>('staff-login', { method: 'POST', body: { phone, pin, as: 'manager' } }),
   status: (token: string) => call<StaffStatus>('status', { token }),
   punch: (token: string, body: { type: 'in' | 'out'; photo: string; lat: number; lng: number; accuracy: number; business: 'petrol' | 'lpg' | 'wine' }) =>
     call<{ ok: true; punch: Punch }>('punch', { token, method: 'POST', body: { ...body, clientAt: new Date().toString(), device: navigator.userAgent } }),

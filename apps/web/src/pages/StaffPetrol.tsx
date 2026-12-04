@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Banknote, CheckCircle2, CloudOff, CreditCard, Fuel, Loader2, Lock, Play, QrCode, Receipt, RefreshCw, Save, Send, Smartphone, TriangleAlert, UserRound } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, CloudOff, Fuel, Loader2, Lock, Play, RefreshCw, Save, Send, TriangleAlert } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { AttendanceError, attendanceApi, type PetrolWork } from '../lib/attendance';
-import { computeSheet, getShifts, setShiftReading, shiftDisplayLabel, visibleMethods } from '../lib/compute';
+import { computeSheet, denominationTotal, getShifts, setShiftReading, shiftDisplayLabel, visibleMethods } from '../lib/compute';
 import { defaultSettings } from '../lib/seed';
-import type { AppData, DayRecord, Entry, MachineSheet, ShiftSheet } from '../lib/types';
+import type { AppData, DayRecord, MachineSheet, ShiftSheet } from '../lib/types';
 import { cn, dateLabel, litresFmt, rupee, shiftDate, todayISO, uid } from '../lib/util';
-import { DiffBadge, Lcd, MoneyInput, ProductTag, toneClass } from '../components/ui';
-import { LineItemsEditor, QuickAmountList } from '../components/EntryList';
-import { DueEditor, METHOD_ACCENTS, NozzleRowView } from './DaySheet';
+import { Lcd, ProductTag, toneClass } from '../components/ui';
+import { NozzleRowView } from './DaySheet';
+import { ShiftBreakdown, ShiftEndModal, ShiftMoney } from '../components/ShiftParts';
 
 /* -------------------------------------------------------------------------- */
 /* "My shift" – petrol pump work a staff member does from their own login.     */
@@ -119,15 +119,16 @@ export function StaffPetrol({ token, onLogout }: { token: string; onLogout: () =
   /* ---------------- saving ---------------- */
 
   const doSave = useCallback(
-    async (submit = false): Promise<boolean> => {
+    async (submit = false, override?: Partial<ShiftSheet>): Promise<boolean> => {
       if (!work || !day || !sel) return false;
-      const shift = day.sheets[sel.machineId] ? getShifts(day.sheets[sel.machineId]).find((s) => s.id === sel.shiftId) : undefined;
-      if (!shift) return false;
+      const found = day.sheets[sel.machineId] ? getShifts(day.sheets[sel.machineId]).find((s) => s.id === sel.shiftId) : undefined;
+      if (!found) return false;
+      const shift = override ? { ...found, ...override } : found;
       window.clearTimeout(timer.current);
       const editsAtStart = editsRef.current;
       setSave({ kind: 'saving' });
       try {
-        const used = new Set(shift.dues.map((d) => d.customerId));
+        const used = new Set([...shift.dues, ...(shift.deposits ?? [])].map((d) => d.customerId));
         const r = await attendanceApi.petrolSave(token, { date: day.date, machineId: sel.machineId, shift, newCustomers: newCustomers.filter((c) => used.has(c.id)), submit });
         // Customers the server now knows about (or matched to an existing name).
         setWork((w) => (w ? { ...w, customers: [...w.customers, ...r.customers.filter((c) => !w.customers.some((x) => x.id === c.id))] } : w));
@@ -266,9 +267,11 @@ export function StaffPetrol({ token, onLogout }: { token: string; onLogout: () =
             return id;
           }}
           onSave={() => void doSave(false)}
-          onSubmit={async () => {
-            if (!confirm(t('submitShiftConfirm'))) return;
-            if (await doSave(true)) toast(t('shiftSubmitted'), 'ok');
+          onSubmit={async (notes) => {
+            // The note count in the shift-end screen is the cash handed over.
+            const override = notes ? { cashNotes: notes, cashPaise: denominationTotal(notes) } : undefined;
+            if (override) edit((s) => Object.assign(s, override));
+            if (await doSave(true, override)) toast(t('shiftSubmitted'), 'ok');
           }}
         />
       </div>
@@ -419,7 +422,7 @@ function ShiftEditor({
   customers: { id: string; name: string }[];
   onNewCustomer: (name: string, vehicle: string) => string;
   onSave: () => void;
-  onSubmit: () => void;
+  onSubmit: (notes: Record<string, number> | undefined) => void;
 }) {
   const { t } = useStore();
   const settings = app.settings;
@@ -432,7 +435,7 @@ function ShiftEditor({
   const shift = sc.shift;
   const locked = !!shift.submittedAt || day.locked;
   const methods = visibleMethods(settings, [shift]);
-  const methodName = (m: { name: string; nameBn: string }) => (lang === 'bn' && m.nameBn ? m.nameBn : m.name);
+  const [ending, setEnding] = useState(false);
   const time = (iso: string) => new Date(iso).toLocaleTimeString(lang === 'bn' ? 'bn-IN' : 'en-IN', { hour: '2-digit', minute: '2-digit' });
   const missing = sc.rows.filter((r) => r.status !== 'ok').length;
 
@@ -450,7 +453,7 @@ function ShiftEditor({
           <button className="btn-ghost shrink-0 px-4" onClick={onSave} disabled={save.kind === 'saving'}>
             {save.kind === 'saving' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} {t('save')}
           </button>
-          <button className="btn-primary flex-1 py-2.5" onClick={onSubmit} disabled={save.kind === 'saving' || missing > 0 || sc.hasError}>
+          <button className="btn-primary flex-1 py-2.5" onClick={() => setEnding(true)} disabled={save.kind === 'saving' || missing > 0 || sc.hasError}>
             <Send className="h-4 w-4" /> {t('submitShift')}
           </button>
         </div>
@@ -564,82 +567,31 @@ function ShiftEditor({
 
           {/* Short / excess breakdown */}
           <div className="card overflow-hidden">
-            <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 px-4 py-4 text-sm">
-              {[
-                [t('cash'), sc.cashPaise],
-                [t('online'), sc.onlinePaise],
-                [t('card'), sc.cardPaise],
-                ...methods.map((m) => [methodName(m), sc.extraPaise[m.id] ?? 0]),
-                [t('due'), sc.duePaise],
-                [t('shiftExpenses'), sc.shiftExpensesPaise],
-              ].map(([label, v]) => (
-                <div key={label as string} className="flex justify-between gap-2">
-                  <span className="truncate text-ink-2">{label}</span>
-                  <span className="num">{rupee(v as number)}</span>
-                </div>
-              ))}
-              <div className="col-span-2 mt-1 flex justify-between border-t border-dashed border-line pt-2 font-bold">
-                <span>{t('collected')}</span>
-                <span className="num">{rupee(sc.collectedPaise)}</span>
-              </div>
-              <div className="col-span-2 flex justify-between font-bold">
-                <span>{t('sale')}</span>
-                <span className="num">{rupee(sc.salePaise)}</span>
-              </div>
-            </div>
-            <div className={cn('flex items-center justify-between gap-3 px-4 py-3', sc.diffPaise === 0 ? 'bg-ok-soft' : Math.abs(sc.diffPaise) <= tol ? 'bg-warn-soft' : 'bg-bad-soft')}>
-              <span className="flex items-center gap-1.5 text-sm font-semibold">
-                <UserRound className="h-4 w-4" /> {sc.complete ? t('status') : t('incomplete')}
-              </span>
-              {hasMoney ? <DiffBadge paise={sc.diffPaise} tolerance={tol} size="lg" /> : <span className="text-sm text-ink-3">—</span>}
-            </div>
+            <ShiftBreakdown sc={sc} methods={methods} settings={settings} cols={2} />
           </div>
         </div>
 
         {/* Right: collections */}
         <div className="card p-4">
           <div className="mb-3 font-display font-bold">{t('collectionsTitle')}</div>
-          <div className="mb-4">
-            <span className="label flex items-center gap-1.5">
-              <Banknote className="h-3.5 w-3.5" /> {t('cash')}
-            </span>
-            <MoneyInput key={shift.id} value={shift.cashPaise} disabled={locked} onCommit={(v) => edit((s) => (s.cashPaise = v))} className="[&_input]:py-3 [&_input]:text-lg [&_input]:font-bold" ariaLabel={t('cash')} />
-            <span className="mt-1 block text-[11px] text-ink-3">{t('cashHint')}</span>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
-            <QuickAmountList key={`on-${shift.id}`} title={t('online')} icon={<Smartphone className="h-4 w-4" />} accent="bg-cng" entries={shift.online} disabled={locked} onChange={(next) => edit((s) => (s.online = next))} />
-            <QuickAmountList key={`card-${shift.id}`} title={t('card')} icon={<CreditCard className="h-4 w-4" />} accent="bg-premium" entries={shift.card} disabled={locked} onChange={(next) => edit((s) => (s.card = next))} />
-            {methods.map((m, i) => (
-              <QuickAmountList
-                key={`${m.id}-${shift.id}`}
-                title={methodName(m)}
-                icon={<QrCode className="h-4 w-4" />}
-                accent={METHOD_ACCENTS[i % METHOD_ACCENTS.length]}
-                entries={shift.extra?.[m.id] ?? []}
-                disabled={locked}
-                onChange={(next: Entry[]) => edit((s) => (s.extra = { ...(s.extra ?? {}), [m.id]: next }))}
-              />
-            ))}
-            <div className="sm:col-span-2 lg:col-span-1 xl:col-span-2">
-              <DueEditor key={`due-${shift.id}`} dues={shift.dues} locked={locked} customers={customers} onNewCustomer={onNewCustomer} onChange={(next) => edit((s) => (s.dues = next))} />
-            </div>
-            <div className="rounded-xl border border-line bg-sunk/60 p-3 sm:col-span-2 lg:col-span-1 xl:col-span-2">
-              <div className="mb-1 flex items-center justify-between">
-                <div className="flex items-center gap-2 text-sm font-bold">
-                  <span className="grid h-7 w-7 place-items-center rounded-lg bg-bad text-white">
-                    <Receipt className="h-4 w-4" />
-                  </span>
-                  {t('shiftExpenses')}
-                </div>
-                <div className="num text-base font-bold">{rupee(sc.shiftExpensesPaise)}</div>
-              </div>
-              <p className="mb-2 text-[11px] text-ink-3">{t('shiftExpensesHint')}</p>
-              <LineItemsEditor key={`exp-${shift.id}`} items={shift.expenses ?? []} disabled={locked} placeholder={t('expensePlaceholder')} onChange={(next) => edit((s) => (s.expenses = next))} />
-            </div>
-          </div>
-          <input className="input mt-4 text-sm" placeholder={t('remark')} value={shift.remark} disabled={locked} maxLength={200} onChange={(e) => edit((s) => (s.remark = e.target.value))} />
+          <ShiftMoney shift={shift} sc={sc} settings={settings} methods={methods} locked={locked} edit={edit} customers={customers} onNewCustomer={onNewCustomer} twoUp="sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2" />
         </div>
       </div>
+
+      {ending && (
+        <ShiftEndModal
+          sc={sc}
+          machineName={machine.name}
+          methods={methods}
+          settings={settings}
+          requireComplete
+          onClose={() => setEnding(false)}
+          onConfirm={(notes) => {
+            setEnding(false);
+            onSubmit(notes);
+          }}
+        />
+      )}
 
       {/* Phone: actions stay above the tab bar */}
       {actions('sticky bottom-[84px] z-10 rounded-2xl border border-line bg-surface/95 p-2 shadow-lift backdrop-blur lg:hidden')}

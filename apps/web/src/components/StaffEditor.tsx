@@ -6,7 +6,7 @@ import { staffList } from '../lib/compute';
 import { BUSINESS_LIST, BUSINESS_META, staffBusinesses, validateStaff } from '../lib/staff';
 import type { Business, Staff } from '../lib/types';
 import { cn, uid } from '../lib/util';
-import { Field, Modal } from './ui';
+import { Field, Modal, Segmented } from './ui';
 
 export const blankStaff = (business: Business = 'petrol'): Staff => ({ id: '', name: '', phone: '', active: true, businesses: [business] });
 
@@ -43,6 +43,9 @@ export function StaffModal({ staff, onClose, onSaved, onDelete }: { staff: Staff
   const [busy, setBusy] = useState(false);
   const parts = s.businesses ?? [];
   const pinOk = pin === '' || /^\d{4,6}$/.test(pin);
+  const isManager = s.role === 'manager';
+  // A manager signs in to the ledger with mobile + PIN, so both are required.
+  const managerLoginMissing = isManager && (s.phone.replace(/\D/g, '').length < 10 || (!pin && !s.pinHash));
   const toggle = (b: Business) => setS({ ...s, businesses: parts.includes(b) ? parts.filter((x) => x !== b) : [...parts, b] });
 
   return (
@@ -62,7 +65,7 @@ export function StaffModal({ staff, onClose, onSaved, onDelete }: { staff: Staff
           </button>
           <button
             className="btn-primary"
-            disabled={!s.name.trim() || !pinOk || !parts.length || busy}
+            disabled={!s.name.trim() || !pinOk || !parts.length || managerLoginMissing || busy}
             onClick={async () => {
               setBusy(true);
               const ok = await save(s, pin);
@@ -79,6 +82,20 @@ export function StaffModal({ staff, onClose, onSaved, onDelete }: { staff: Staff
         <Field label={t('worker')}>
           <input className="input" autoFocus value={s.name} onChange={(e) => setS({ ...s, name: e.target.value })} />
         </Field>
+
+        <div>
+          <span className="label">{t('role')}</span>
+          <Segmented
+            className="w-full [&>button]:flex-1"
+            value={isManager ? 'manager' : 'staff'}
+            onChange={(v) => setS({ ...s, role: v === 'manager' ? 'manager' : undefined })}
+            options={[
+              { value: 'staff', label: t('roleStaff') },
+              { value: 'manager', label: t('roleManager') },
+            ]}
+          />
+          {isManager && <p className="mt-1 text-xs text-ink-3">{t('managerHint')}</p>}
+        </div>
 
         <div>
           <span className="label">{t('worksIn')}</span>
@@ -125,6 +142,7 @@ export function StaffModal({ staff, onClose, onSaved, onDelete }: { staff: Staff
             </Field>
           </div>
           <p className="mt-2 text-xs text-ink-3">{s.pinHash ? t('pinIsSet') : t('pinHintNew')}</p>
+          {managerLoginMissing && <p className="mt-1 text-xs font-semibold text-bad">{t('managerLoginHint')}</p>}
         </div>
 
         <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold">

@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
-import { hashPin, issueStaffToken, readToken, type TokenPayload } from './auth';
+import { hashPin, issueManagerToken, issueStaffToken, readToken } from './auth';
+import { ledgerAccess } from './access';
 import { missingEnv } from './env';
 import { bearer, queryParam, readJson, send, type Req, type Res } from './http';
 import type { Json, PunchRecord, Store } from './store';
@@ -12,6 +13,7 @@ interface StaffRow {
   active: boolean;
   pinHash?: string;
   businesses?: string[];
+  role?: string;
 }
 
 export const BUSINESSES = ['petrol', 'lpg', 'wine'] as const;
@@ -66,7 +68,7 @@ const fail = (res: Res, status: number, error: string) => send(res, status, { er
 
 /**
  * /api/attendance?action=…
- *   staff-login (POST, public)  {phone, pin} → staff token
+ *   staff-login (POST, public)  {phone, pin, as?: 'manager'} → staff token, or a manager token
  *   status      (GET, staff)    → staff, last punch, recent punches, pump location
  *   punch       (POST, staff)   {type, photo, lat, lng, accuracy, clientAt}
  *   list        (GET, owner)    ?from&to → punches (no photos)
@@ -86,13 +88,17 @@ export function attendanceHandler(getStore: () => Store, now: () => Date = () =>
       /* ---------- staff login (no token yet) ---------- */
       if (action === 'staff-login') {
         if (req.method !== 'POST') return fail(res, 405, 'Method not allowed');
-        const body = ((await readJson(req)) ?? {}) as { phone?: string; pin?: string };
+        const body = ((await readJson(req)) ?? {}) as { phone?: string; pin?: string; as?: string };
         const phone = last10(String(body.phone ?? ''));
         const pin = String(body.pin ?? '');
         const staff = staffList(await store.settings()).find((s) => s.active !== false && s.pinHash && last10(s.phone ?? '') === phone && phone.length === 10);
         if (!staff || !/^\d{4,6}$/.test(pin) || hashPin(staff.id, pin) !== staff.pinHash) {
           await new Promise((r) => setTimeout(r, 700)); // slow down guessing
           return fail(res, 401, 'Wrong mobile number or PIN');
+        }
+        if (body.as === 'manager') {
+          if (staff.role !== 'manager') return fail(res, 403, 'This login is not a manager – use the Staff tab');
+          return send(res, 200, { ...issueManagerToken(staff.id, staff.pinHash!), role: 'manager', staff: { id: staff.id, name: staff.name } });
         }
         return send(res, 200, { ...issueStaffToken(staff.id, staff.pinHash!), staff: { id: staff.id, name: staff.name, businesses: staffBusinesses(staff) } });
       }
@@ -165,8 +171,9 @@ export function attendanceHandler(getStore: () => Store, now: () => Date = () =>
         return send(res, 200, { ok: true, punch: rec });
       }
 
-      /* ---------- owner actions ---------- */
-      if (!isOwner(token)) return fail(res, 403, 'Owner login required');
+      /* ---------- owner (and manager: viewing only) actions ---------- */
+      const access = await ledgerAccess(bearer(req), store);
+      if (!access) return fail(res, 403, 'Owner login required');
       if (action === 'list') {
         const rows = await store.punches({ from: queryParam(req, 'from') || undefined, to: queryParam(req, 'to') || undefined, staffId: queryParam(req, 'staffId') || undefined });
         return send(res, 200, { punches: rows, openShiftHours: OPEN_SHIFT_HOURS });
@@ -176,6 +183,7 @@ export function attendanceHandler(getStore: () => Store, now: () => Date = () =>
         return data ? send(res, 200, { data }) : fail(res, 404, 'Photo not found');
       }
       if (action === 'delete') {
+        if (access.role !== 'owner') return fail(res, 403, 'Only the owner can delete punches');
         if (req.method !== 'POST') return fail(res, 405, 'Method not allowed');
         const ok = await store.deletePunch(queryParam(req, 'id') ?? '');
         return ok ? send(res, 200, { ok: true }) : fail(res, 404, 'Not found');
@@ -188,4 +196,3 @@ export function attendanceHandler(getStore: () => Store, now: () => Date = () =>
   };
 }
 
-const isOwner = (t: TokenPayload) => t.role !== 'staff';

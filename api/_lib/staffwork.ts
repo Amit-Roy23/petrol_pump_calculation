@@ -10,7 +10,7 @@ import type { Json, Store } from './store';
  */
 
 type Reading = { opening: string; closing: string; testing: string };
-type Entry = { id: string; amountPaise: number; note?: string; customerId?: string };
+type Entry = { id: string; amountPaise: number; note?: string; customerId?: string; mode?: 'cash' | 'online' };
 type Line = { id: string; label: string; amountPaise: number };
 
 export interface StaffShift {
@@ -29,6 +29,15 @@ export interface StaffShift {
   extra?: Record<string, Entry[]>;
   expenses?: Line[];
   remark: string;
+  /** Cash taken that is not fuel sale; it adds to the cash to hand over. */
+  otherIn?: Line[];
+  /** Payments from credit customers towards their dues (cash or online). */
+  deposits?: Entry[];
+  /** Note count of the cash handed over. */
+  cashNotes?: Record<string, number>;
+  /** P.T.M machine batch time. */
+  ptmStart?: string;
+  ptmEnd?: string;
   /** Set when the staff member pressed "Submit & close shift". */
   submittedAt?: string;
   submittedBy?: string;
@@ -76,9 +85,11 @@ export interface WorkStaff {
   name: string;
 }
 
+const UFILL = { id: 'ufill', name: 'UFILL', nameBn: 'ইউফিল', active: true };
 const DEFAULT_METHODS = [
   { id: 'ppm', name: 'PPM', nameBn: 'পিপিএম', active: true },
   { id: 'pps', name: 'PPS', nameBn: 'পিপিএস', active: true },
+  UFILL,
 ];
 const DEFAULT_TEMPLATES = [
   { id: 'morning', name: 'Morning', nameBn: 'সকাল', start: '06:00', end: '14:00' },
@@ -127,7 +138,10 @@ function machines(settings: Json | null): Machine[] {
 }
 function methods(settings: Json | null) {
   const list = settings?.paymentMethods as typeof DEFAULT_METHODS | undefined;
-  return Array.isArray(list) ? list : DEFAULT_METHODS;
+  if (!Array.isArray(list)) return DEFAULT_METHODS;
+  // Same rule as the web app: lists saved before UFILL existed get it added.
+  const version = typeof settings?.methodsVersion === 'number' ? settings.methodsVersion : 1;
+  return version < 2 && !list.some((m) => m.id === 'ufill') ? [...list, UFILL] : list;
 }
 function templates(settings: Json | null) {
   const list = settings?.shiftTemplates as typeof DEFAULT_TEMPLATES | undefined;
@@ -195,7 +209,9 @@ function unclaimed(sh: StaffShift): boolean {
     !(sh.card ?? []).length &&
     !(sh.dues ?? []).length &&
     !Object.values(sh.extra ?? {}).some((x) => x?.length) &&
-    !(sh.expenses ?? []).length
+    !(sh.expenses ?? []).length &&
+    !(sh.otherIn ?? []).length &&
+    !(sh.deposits ?? []).length
   );
 }
 
@@ -288,6 +304,33 @@ function cleanEntries(v: unknown, opts: { customers?: Set<string> } = {}): Entry
   }
   return out;
 }
+
+const NOTES = ['2000', '500', '200', '100', '50', '20', '10', '5', '2', '1'];
+/** Note count → cleaned counts and their total in paise (coins are rupees). */
+function cleanNotes(v: unknown): { notes?: Record<string, number>; totalPaise: number } {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return { totalPaise: 0 };
+  const src = v as Record<string, unknown>;
+  const notes: Record<string, number> = {};
+  let totalPaise = 0;
+  for (const n of NOTES) {
+    const c = typeof src[n] === 'number' && Number.isFinite(src[n]) ? Math.min(100_000, Math.max(0, Math.floor(src[n] as number))) : 0;
+    if (c) {
+      notes[n] = c;
+      totalPaise += Number(n) * c * 100;
+    }
+  }
+  const coins = typeof src.coins === 'number' && Number.isFinite(src.coins) ? Math.min(1_000_000, Math.max(0, Math.round(src.coins * 100) / 100)) : 0;
+  if (coins) {
+    notes.coins = coins;
+    totalPaise += Math.round(coins * 100);
+  }
+  return totalPaise > 0 ? { notes, totalPaise } : { totalPaise: 0 };
+}
+
+const cleanTime = (v: unknown) => {
+  const t = str(v, 5);
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(t) ? t : '';
+};
 
 function cleanLines(v: unknown): Line[] {
   if (!Array.isArray(v)) return [];
@@ -419,6 +462,9 @@ export async function petrolSave(store: Store, me: WorkStaff, body: SaveBody, no
   }
   const dueInput = (Array.isArray(input.dues) ? input.dues : []).map((d) => ({ ...d, customerId: alias.get(String(d?.customerId)) ?? d?.customerId }));
   const dues = cleanEntries(dueInput, { customers: known });
+  const depositInput = (Array.isArray(input.deposits) ? input.deposits : []).map((d) => ({ ...d, customerId: alias.get(String(d?.customerId)) ?? d?.customerId }));
+  const depositModes = new Map(depositInput.map((d) => [String(d?.id ?? ''), (d?.mode === 'online' ? 'online' : 'cash') as 'cash' | 'online']));
+  const deposits = cleanEntries(depositInput, { customers: known }).map((d) => ({ ...d, mode: depositModes.get(d.id) ?? 'cash' }));
 
   const extra: Record<string, Entry[]> = {};
   const allowedMethods = new Set(methods(settings).map((m) => m.id));
@@ -437,19 +483,26 @@ export async function petrolSave(store: Store, me: WorkStaff, body: SaveBody, no
     }
   }
 
+  const counted = cleanNotes(input.cashNotes);
   const stamp = now.toISOString();
   shifts[index] = {
     ...cur,
     staffId: me.id,
     attendant: me.name,
     readings,
-    cashPaise: paise(input.cashPaise),
+    // A note count is the cash; otherwise the typed amount.
+    cashPaise: counted.notes ? counted.totalPaise : paise(input.cashPaise),
+    cashNotes: counted.notes,
     online: cleanEntries(input.online),
     card: cleanEntries(input.card),
     dues,
     extra,
     expenses: cleanLines(input.expenses),
     remark: str(input.remark, 200),
+    otherIn: cleanLines(input.otherIn),
+    deposits,
+    ptmStart: cleanTime(input.ptmStart),
+    ptmEnd: cleanTime(input.ptmEnd),
     staffUpdatedAt: stamp,
     ...(submit ? { submittedAt: stamp, submittedBy: me.name } : {}),
   };

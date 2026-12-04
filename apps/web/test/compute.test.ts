@@ -113,14 +113,93 @@ describe('extra payment methods (PPM, PPS)', () => {
     expect(calc.expectedCashPaise).toBe(6646000); // unchanged – not cash
   });
 
-  it('older saved data without the new fields still works and gets PPM/PPS', () => {
+  it('older saved data without the new fields still works and gets PPM/PPS/UFILL', () => {
     const data = sampleData();
     delete data.settings.paymentMethods;
     for (const s of Object.values(data.days['2026-06-19'].sheets)) delete s.extra;
     const calc = computeDay(data, data.days['2026-06-19']);
     expect(calc.sheets[0].diffPaise).toBe(-430);
     expect(calc.extraTotalPaise).toBe(0);
-    expect(paymentMethods(data.settings).map((m) => m.name)).toEqual(['PPM', 'PPS']);
+    expect(paymentMethods(data.settings).map((m) => m.name)).toEqual(['PPM', 'PPS', 'UFILL']);
+  });
+
+  it('UFILL is added once to an older list, never forced back after the owner removes it', () => {
+    const data = sampleData();
+    data.settings.paymentMethods = [{ id: 'ppm', name: 'PPM', nameBn: '', active: true }];
+    delete data.settings.methodsVersion;
+    expect(paymentMethods(data.settings).map((m) => m.id)).toEqual(['ppm', 'ufill']);
+    data.settings.methodsVersion = 2; // saved from Settings after UFILL existed
+    expect(paymentMethods(data.settings).map((m) => m.id)).toEqual(['ppm']);
+    expect(paymentMethods(emptyData().settings).map((m) => m.id)).toEqual(['ppm', 'pps', 'ufill']);
+  });
+});
+
+describe('attendant other cash in, due deposits and note count', () => {
+  function shiftOf() {
+    const data = sampleData();
+    const day = data.days['2026-06-19'];
+    ensureShifts(day.sheets.m219);
+    const sh = day.sheets.m219.shifts![0];
+    return { data, day, sh };
+  }
+
+  it('other cash in must be handed over on top of the sale', () => {
+    const { data, day, sh } = shiftOf();
+    const before = computeDay(data, day).sheets[0].shifts[0];
+    // Sold ₹150 of lube for cash and handed it over with the fuel cash.
+    sh.otherIn = [{ id: 'o1', label: 'Lube', amountPaise: 15000 }];
+    sh.cashPaise += 15000;
+    const calc = computeDay(data, day);
+    const sc = calc.sheets[0].shifts[0];
+    expect(sc.otherInPaise).toBe(15000);
+    expect(sc.diffPaise).toBe(before.diffPaise); // not short, not excess
+    expect(sc.expectedCashPaise).toBe(before.expectedCashPaise + 15000);
+    expect(calc.shiftOtherInPaise).toBe(15000);
+    expect(calc.salePaise).toBe(computeDay(sampleData(), sampleData().days['2026-06-19']).salePaise); // not fuel sale
+  });
+
+  it('a cash deposit is cash to hand over; a P.T.M deposit sits inside the P.T.M total', () => {
+    const { data, day, sh } = shiftOf();
+    const base = computeDay(data, day).sheets[0].shifts[0];
+    const cid = data.customers[0].id;
+    sh.deposits = [
+      { id: 'd1', amountPaise: 200000, customerId: cid, note: '', mode: 'cash' },
+      { id: 'd2', amountPaise: 50000, customerId: cid, note: '', mode: 'online' },
+    ];
+    sh.cashPaise += 200000;
+    sh.online = [...sh.online, { id: 'p', amountPaise: 50000 }];
+    const sc = computeDay(data, day).sheets[0].shifts[0];
+    expect(sc.depositPaise).toBe(250000);
+    expect(sc.diffPaise).toBe(base.diffPaise);
+    expect(sc.salePaise).toBe(base.salePaise);
+  });
+
+  it('a deposit above the due becomes advance and adjusts against the next due', () => {
+    const { data, sh } = shiftOf();
+    const cid = data.customers[0].id;
+    const owed = customerBalances(data).get(cid)!.balancePaise;
+    sh.deposits = [{ id: 'd1', amountPaise: owed + 100000, customerId: cid, note: '', mode: 'cash' }];
+    expect(customerBalances(data).get(cid)!.balancePaise).toBe(-100000); // ₹1,000 advance
+    sh.dues = [...sh.dues, { id: 'n', amountPaise: 60000, customerId: cid, note: '' }];
+    expect(customerBalances(data).get(cid)!.balancePaise).toBe(-40000);
+    const ledger = customerLedger(data, cid);
+    const dep = ledger.find((l) => l.ref.type === 'sheet' && l.ref.list === 'deposits')!;
+    expect(dep.kind).toBe('receipt');
+    expect(dep.mode).toBe('cash');
+    // Editing / deleting the deposit from the ledger hits the deposit list, not dues.
+    expect(dep.ref.type === 'sheet' && editSheetDue(data, dep.ref, { amountPaise: 1000 })).toBe(true);
+    expect(sh.deposits[0].amountPaise).toBe(1000);
+    expect(dep.ref.type === 'sheet' && editSheetDue(data, dep.ref, null)).toBe(true);
+    expect(sh.deposits).toHaveLength(0);
+  });
+
+  it('note count totals the notes and coins', () => {
+    const { data, day, sh } = shiftOf();
+    sh.cashNotes = { '500': 10, '100': 2, coins: 3.5 };
+    sh.cashPaise = denominationTotal(sh.cashNotes);
+    const sc = computeDay(data, day).sheets[0].shifts[0];
+    expect(sc.notesPaise).toBe(520350);
+    expect(sc.cashPaise).toBe(520350);
   });
 });
 

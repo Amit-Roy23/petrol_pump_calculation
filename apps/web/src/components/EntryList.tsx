@@ -13,6 +13,7 @@ export function QuickAmountList({
   onChange,
   disabled,
   accent = 'bg-brand',
+  children,
 }: {
   title: string;
   icon: React.ReactNode;
@@ -20,6 +21,8 @@ export function QuickAmountList({
   onChange: (next: Entry[]) => void;
   disabled?: boolean;
   accent?: string;
+  /** Extra controls under the title (e.g. the P.T.M time range). */
+  children?: React.ReactNode;
 }) {
   const { t, toast } = useStore();
   const [text, setText] = useState('');
@@ -50,6 +53,7 @@ export function QuickAmountList({
           </div>
         </div>
       </div>
+      {children}
       {entries.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-1.5">
           {entries.map((e) => (
