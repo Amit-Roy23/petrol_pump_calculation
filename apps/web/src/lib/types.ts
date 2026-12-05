@@ -183,6 +183,25 @@ export interface DayClosing {
   expenses: LineItem[];
 }
 
+/** Tanker / invoice delivery of fuel into the tanks. */
+export interface StockInvoice {
+  id: string;
+  invoiceNo: string;
+  amountPaise: number;
+  /** productId -> litres received, in centilitres. */
+  litres: Record<string, number>;
+  note?: string;
+  addedAt?: string;
+  addedBy?: string;
+}
+
+/** Tank stock for a day: deliveries, and an optional hand-set opening (dip). */
+export interface DayStock {
+  /** productId -> opening stock in centilitres, set by hand (first day or after a dip). Overrides the carried stock. */
+  opening?: Record<string, number>;
+  invoices?: StockInvoice[];
+}
+
 export interface DayRecord {
   date: string; // YYYY-MM-DD
   rates: Record<string, number>; // productId -> paise
@@ -190,6 +209,7 @@ export interface DayRecord {
   closing: DayClosing;
   locked: boolean;
   updatedAt: string;
+  stock?: DayStock;
 }
 
 export interface Customer {

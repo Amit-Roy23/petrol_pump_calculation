@@ -2,12 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, CheckCircle2, CloudOff, Fuel, Loader2, Lock, Play, RefreshCw, Save, Send, TriangleAlert } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { AttendanceError, attendanceApi, type PetrolWork } from '../lib/attendance';
-import { computeSheet, denominationTotal, getShifts, setShiftReading, shiftDisplayLabel, visibleMethods } from '../lib/compute';
+import { computeSheet, denominationTotal, getShifts, soldByProduct, stockFromOpening, setShiftReading, shiftDisplayLabel, visibleMethods } from '../lib/compute';
 import { defaultSettings } from '../lib/seed';
 import type { AppData, DayRecord, MachineSheet, ShiftSheet } from '../lib/types';
 import { cn, dateLabel, litresFmt, rupee, shiftDate, todayISO, uid } from '../lib/util';
 import { Lcd, ProductTag, toneClass } from '../components/ui';
 import { NozzleRowView } from './DaySheet';
+import { StockStrip } from '../components/FuelStock';
 import { ShiftBreakdown, ShiftEndModal, ShiftMoney } from '../components/ShiftParts';
 
 /* -------------------------------------------------------------------------- */
@@ -234,6 +235,10 @@ export function StaffPetrol({ token, onLogout }: { token: string; onLogout: () =
     );
   }
 
+  // Today's tank stock (read-only for staff), live with the readings on this phone.
+  const stockLines = work.stockCarried || day.stock ? stockFromOpening(app.settings.products, day, work.stockCarried ?? {}, soldByProduct(app, day)) : null;
+  const stockStrip = stockLines && <StockStrip lines={stockLines} products={app.settings.products} />;
+
   const machines = app.settings.machines;
   const mine = machines.flatMap((m) => {
     const sheet = day.sheets[m.id];
@@ -244,6 +249,7 @@ export function StaffPetrol({ token, onLogout }: { token: string; onLogout: () =
   if (selected) {
     return (
       <div className="space-y-4">
+        {stockStrip}
         <ShiftEditor
           app={app}
           day={day}
@@ -281,6 +287,7 @@ export function StaffPetrol({ token, onLogout }: { token: string; onLogout: () =
   return (
     <div className="space-y-4">
       {dateSwitch}
+      {stockStrip}
       {day.locked && (
         <p className="flex items-center gap-2 rounded-xl bg-sunk px-3 py-2.5 text-sm font-semibold text-ink-2">
           <Lock className="h-4 w-4" /> {t('dayClosedByOwner')}

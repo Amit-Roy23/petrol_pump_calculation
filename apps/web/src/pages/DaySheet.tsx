@@ -22,6 +22,7 @@ import { cn, litresFmt, parseAmountExpr, rupee, uid } from '../lib/util';
 import { Card, DateNav, DiffBadge, Lcd, MoneyInput, ProductTag, toneClass, Empty } from '../components/ui';
 import { LineItemsEditor } from '../components/EntryList';
 import { ShiftBreakdown, ShiftEndModal, ShiftMoney } from '../components/ShiftParts';
+import { StockCard } from '../components/FuelStock';
 
 export const METHOD_ACCENTS = ['bg-diesel', 'bg-petrol', 'bg-brand', 'bg-ink'];
 
@@ -109,6 +110,9 @@ export default function DaySheet() {
           </div>
         ))}
       </Card>
+
+      {/* Tank stock: opening + invoices − meter sales */}
+      <StockCard day={day} locked={locked} />
 
       {/* Machine tabs */}
       <div className="no-print -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">

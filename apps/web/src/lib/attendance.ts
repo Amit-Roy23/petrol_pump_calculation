@@ -55,6 +55,8 @@ export interface PetrolWork {
   };
   customers: { id: string; name: string }[];
   day: DayRecord | null;
+  /** Tank stock carried in from the day before (centilitres per product); null when the station doesn't keep stock. */
+  stockCarried?: Record<string, number> | null;
   previousDays: DayRecord[];
 }
 
