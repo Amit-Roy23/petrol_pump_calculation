@@ -58,7 +58,13 @@ interface Sheet {
   remark?: string;
 }
 
+interface DayStock {
+  opening?: Record<string, number>;
+  invoices?: { id: string; invoiceNo?: string; amountPaise?: number; litres?: Record<string, number> }[];
+}
+
 interface Day {
+  stock?: DayStock;
   date: string;
   rates: Record<string, number>;
   sheets: Record<string, Sheet>;
@@ -247,7 +253,69 @@ export function redactDay(day: Day, staffId: string): Day {
     const shifts = ensureShifts(copy);
     sheets[id] = { machineId: copy.machineId ?? id, shifts: shifts.map((sh) => (sh.staffId === staffId ? sh : redactShift(sh))), attendant: '', readings: {}, cashPaise: 0, online: [], card: [], dues: [], extra: {}, remark: '' };
   }
-  return { date: day.date, rates: day.rates ?? {}, sheets, closing: { denominations: {}, otherCash: [], expenses: [] }, locked: !!day.locked, updatedAt: day.updatedAt ?? '' };
+  // Stock litres only – never the invoice amounts.
+  const stock: DayStock | undefined = day.stock
+    ? { opening: day.stock.opening, invoices: (day.stock.invoices ?? []).map((i) => ({ id: i.id, invoiceNo: '', amountPaise: 0, litres: i.litres ?? {} })) }
+    : undefined;
+  return { date: day.date, rates: day.rates ?? {}, sheets, closing: { denominations: {}, otherCash: [], expenses: [] }, locked: !!day.locked, updatedAt: day.updatedAt ?? '', ...(stock ? { stock } : {}) };
+}
+
+/* ---------------- fuel stock (same rules as the web app's carriedStock) ---------------- */
+
+/** "1234.567" → 1234567 (thousandths), or null. */
+function milli(v: unknown): number | null {
+  const t = typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '';
+  const m = /^(\d+)(?:\.(\d{0,3}))?$/.exec(t);
+  if (!m) return null;
+  return Number(m[1]) * 1000 + Number((m[2] ?? '').padEnd(3, '0') || 0);
+}
+
+/** Litres sold per product on a day in centilitres: per nozzle (closing − opening − testing) rounded half-up to 0.01 L. */
+export function soldCenti(settings: Json | null, day: Day): Record<string, number> {
+  const productIds = new Set(((settings?.products as { id: string }[] | undefined) ?? []).map((p) => p.id));
+  const out: Record<string, number> = {};
+  for (const m of machines(settings)) {
+    const sheet = day.sheets?.[m.id];
+    if (!sheet) continue;
+    const shifts = sheet.shifts?.length ? sheet.shifts : [{ readings: sheet.readings ?? {} } as StaffShift];
+    for (const sh of shifts) {
+      for (const n of m.nozzles) {
+        if (!productIds.has(n.productId)) continue;
+        const r = sh.readings?.[n.id];
+        if (!r || !String(r.closing ?? '').trim()) continue;
+        const o = milli(r.opening);
+        const c = milli(r.closing);
+        const tRaw = String(r.testing ?? '').trim();
+        const t = tRaw ? milli(tRaw) : 0;
+        if (o === null || c === null || t === null || c < o || c - o - t < 0) continue;
+        const net = c - o - t;
+        out[n.productId] = (out[n.productId] ?? 0) + Math.floor((net + 5) / 10);
+      }
+    }
+  }
+  return out;
+}
+
+/** Stock carried into `date` = closing of the last earlier day. Walks from the last full hand-set opening (dip). */
+export async function carriedStockFor(store: Store, settings: Json | null, date: string): Promise<Record<string, number>> {
+  const productIds = ((settings?.products as { id: string }[] | undefined) ?? []).map((p) => p.id);
+  const days = (await store.daysBefore(date, 3000)) as unknown as Day[]; // newest first
+  let start = days.findIndex((d) => productIds.length > 0 && productIds.every((id) => typeof d.stock?.opening?.[id] === 'number'));
+  if (start < 0) start = days.length - 1;
+  let running: Record<string, number> = {};
+  for (let i = start; i >= 0; i--) {
+    const d = days[i];
+    const sold = soldCenti(settings, d);
+    const next: Record<string, number> = {};
+    for (const id of productIds) {
+      const set = d.stock?.opening?.[id];
+      const opening = typeof set === 'number' ? set : running[id] ?? 0;
+      const received = (d.stock?.invoices ?? []).reduce((a, inv) => a + (typeof inv.litres?.[id] === 'number' ? inv.litres[id] : 0), 0);
+      next[id] = opening + received - (sold[id] ?? 0);
+    }
+    running = next;
+  }
+  return running;
 }
 
 /* ---------------- GET: what the phone needs ---------------- */
@@ -255,6 +323,8 @@ export function redactDay(day: Day, staffId: string): Day {
 export async function petrolView(store: Store, me: WorkStaff, date: string, now: Date) {
   if (!dateAllowed(date, now)) throw new WorkError(403, 'You can only open today or yesterday');
   const [settings, day, before, customers] = await Promise.all([store.settings(), store.day(date), store.daysBefore(date, PREVIOUS_DAYS), store.customers()]);
+  const stockCarried = await carriedStockFor(store, settings, date);
+  const stockKept = (before as unknown as Day[]).some((d) => d.stock) || !!(day as unknown as Day | null)?.stock || Object.values(stockCarried).some((v) => v !== 0);
   const staff = ((settings?.staff as { id: string; name: string; active?: boolean; businesses?: string[] }[] | undefined) ?? [])
     .filter((s) => s && s.active !== false && (!s.businesses?.length || s.businesses.includes('petrol')))
     .map((s) => ({ id: s.id, name: s.name, phone: '', active: true }));
@@ -278,6 +348,8 @@ export async function petrolView(store: Store, me: WorkStaff, date: string, now:
       .filter((c) => c && typeof c.id === 'string' && !c.deleted)
       .map((c) => ({ id: c.id, name: String(c.name ?? '') })),
     day: day ? redactDay(day as unknown as Day, me.id) : null,
+    /** Tank stock carried in from the day before (centilitres), or null if the station doesn't keep stock. */
+    stockCarried: stockKept ? stockCarried : null,
     previousDays: (before as unknown as Day[]).map((d) => redactDay(d, '__none__')),
   };
 }

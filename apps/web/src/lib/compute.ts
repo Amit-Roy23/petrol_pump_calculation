@@ -866,3 +866,73 @@ export function shiftRecords(data: AppData, from: string, to: string): ShiftReco
 }
 
 export { RoundingMode };
+
+/* ---------------- fuel (tank) stock ---------------- */
+
+export interface StockLine {
+  productId: string;
+  /** All in centilitres. */
+  openingCenti: number;
+  receivedCenti: number;
+  soldCenti: number;
+  closingCenti: number;
+  /** Opening was set by hand on this day (dip / first day). */
+  setByHand: boolean;
+}
+
+/** Litres sold per product on a day (net of testing – test fuel goes back to the tank). */
+export function soldByProduct(data: AppData, day: DayRecord): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const pl of computeDay(data, day).products) out[pl.product.id] = pl.litresCenti;
+  return out;
+}
+
+/**
+ * The day's stock from the stock carried in from the day before:
+ * opening (hand-set opening wins) + received on invoices − sold = closing.
+ */
+export function stockFromOpening(products: { id: string }[], day: DayRecord, carried: Record<string, number>, sold: Record<string, number>): StockLine[] {
+  const set = day.stock?.opening ?? {};
+  return products.map((p) => {
+    const hand = typeof set[p.id] === 'number';
+    const openingCenti = hand ? set[p.id] : carried[p.id] ?? 0;
+    const receivedCenti = (day.stock?.invoices ?? []).reduce((a, inv) => a + (inv.litres[p.id] ?? 0), 0);
+    const soldCenti = sold[p.id] ?? 0;
+    return { productId: p.id, openingCenti, receivedCenti, soldCenti, closingCenti: openingCenti + receivedCenti - soldCenti, setByHand: hand };
+  });
+}
+
+const stockMemo = new WeakMap<AppData, Map<string, Record<string, number>>>();
+
+/** Closing stock carried into `date` (the closing of the last earlier day), walking forward from the first day. */
+export function carriedStock(data: AppData, date: string): Record<string, number> {
+  let memo = stockMemo.get(data);
+  if (!memo) stockMemo.set(data, (memo = new Map()));
+  const hit = memo.get(date);
+  if (hit) return hit;
+  let running: Record<string, number> = {};
+  for (const d of sortedDates(data)) {
+    if (d >= date) break;
+    const cached = memo.get(`close:${d}`);
+    if (cached) {
+      running = cached;
+      continue;
+    }
+    const day = data.days[d];
+    const lines = stockFromOpening(data.settings.products, day, running, soldByProduct(data, day));
+    running = Object.fromEntries(lines.map((l) => [l.productId, l.closingCenti]));
+    memo.set(`close:${d}`, running);
+  }
+  memo.set(date, running);
+  return running;
+}
+
+/** Tank stock for a day: per product opening, received, sold and closing. */
+export function fuelStock(data: AppData, day: DayRecord): StockLine[] {
+  return stockFromOpening(data.settings.products, day, carriedStock(data, day.date), soldByProduct(data, day));
+}
+
+/** Has the station started keeping stock (any hand-set opening or invoice on or before this date)? */
+export function stockStarted(data: AppData, upto: string): boolean {
+  return Object.values(data.days).some((d) => d.date <= upto && (Object.keys(d.stock?.opening ?? {}).length > 0 || (d.stock?.invoices ?? []).length > 0));
+}

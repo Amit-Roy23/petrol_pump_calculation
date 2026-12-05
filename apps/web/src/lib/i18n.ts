@@ -579,6 +579,21 @@ const en = {
   advanceBalance: 'Advance (paid extra)',
   recordDeposit: 'Deposit / payment',
   takenInShiftNote: 'Taken by attendants during their shifts – already inside the shift cash (or P.T.M) above.',
+  todaysStock: "Today's stock",
+  fuelStock: 'Fuel stock (tank)',
+  stockEntry: 'Stock entry',
+  setOpeningStock: 'Set opening stock (dip)',
+  product: 'Product',
+  stockReceived: 'Received',
+  stockNow: 'Stock now',
+  dip: 'dip',
+  invoice: 'Invoice',
+  invoiceAmount: 'Invoice amount',
+  stockEntryHint: 'Enter the litres received for petrol and/or diesel.',
+  stockNotePlaceholder: 'Tanker no., driver… (optional)',
+  stockNotStarted: 'Stock is not set yet – press "Set opening stock (dip)" and enter the litres in the tanks to start.',
+  openingStockHint: 'Litres in the tank at the start of this day (from the dip reading). Later days carry forward from here: + invoices − meter sales.',
+  openingStockBlank: 'Leave a product blank to carry it forward from the day before.',
 } as const;
 
 export type TKey = keyof typeof en;
@@ -1155,6 +1170,21 @@ const bn: Partial<Record<TKey, string>> = {
   advanceBalance: 'অগ্রিম (বেশি দেওয়া)',
   recordDeposit: 'জমা / পেমেন্ট',
   takenInShiftNote: 'শিফটের সময় কর্মীরা নিয়েছেন – উপরের শিফটের নগদে (বা P.T.M-এ) আগেই ধরা আছে।',
+  todaysStock: 'আজকের স্টক',
+  fuelStock: 'তেলের স্টক (ট্যাঙ্ক)',
+  stockEntry: 'স্টক এন্ট্রি',
+  setOpeningStock: 'শুরুর স্টক (ডিপ)',
+  product: 'পণ্য',
+  stockReceived: 'এসেছে',
+  stockNow: 'এখন স্টক',
+  dip: 'ডিপ',
+  invoice: 'ইনভয়েস',
+  invoiceAmount: 'ইনভয়েসের টাকা',
+  stockEntryHint: 'পেট্রোল এবং/অথবা ডিজেল কত লিটার এসেছে লিখুন।',
+  stockNotePlaceholder: 'ট্যাঙ্কার নং, ড্রাইভার… (ঐচ্ছিক)',
+  stockNotStarted: 'স্টক এখনও সেট হয়নি – "শুরুর স্টক (ডিপ)" টিপে ট্যাঙ্কে কত লিটার আছে লিখুন।',
+  openingStockHint: 'এই দিনের শুরুতে ট্যাঙ্কে কত লিটার ছিল (ডিপ রিডিং)। পরের দিনগুলো এখান থেকে চলবে: + ইনভয়েস − মিটার বিক্রি।',
+  openingStockBlank: 'কোনো পণ্য ফাঁকা রাখলে আগের দিনের স্টক থেকে চলবে।',
 };
 
 export const dict: Record<'en' | 'bn', Partial<Record<TKey, string>>> = { en, bn };
