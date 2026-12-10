@@ -67,6 +67,48 @@ export interface DutyRecord {
   afterPhotoId: string | null;
 }
 
+/** Cylinders on one delivery trip, per cylinder type. */
+export interface TripCylinders {
+  /** Full cylinders loaded on the vehicle at the godown. */
+  outFull: number;
+  /** Full cylinders brought back unsold. */
+  inFull: number;
+  /** Empty cylinders brought back from customers. */
+  inEmpty: number;
+}
+
+/** One LPG delivery trip: who, which vehicle, cylinders out / in, kilometres, signature. */
+export interface TripRecord {
+  id: string;
+  /** Business day (YYYY-MM-DD). */
+  date: string;
+  staffId: string;
+  staffName: string;
+  /** Server time the trip was started / closed (ISO). */
+  startedAt: string;
+  closedAt: string | null;
+  vehicleNo: string;
+  driverName: string;
+  helperName: string;
+  kmStart: number;
+  kmEnd: number | null;
+  cylinders: Record<string, TripCylinders>;
+  /** Delivery boy's signature (photo store id) when closing. */
+  signatureId: string | null;
+  note: string;
+  /** Last correction by the owner / manager. */
+  editedBy?: string;
+  editedAt?: string;
+}
+
+export interface TripFilter {
+  staffId?: string;
+  /** Inclusive dates (YYYY-MM-DD). */
+  from?: string;
+  to?: string;
+  limit?: number;
+}
+
 export interface DutyFilter {
   staffId?: string;
   from?: string;
@@ -108,6 +150,14 @@ export interface Store {
   finishDuty(id: string, finishedAt: string, afterPhotoId: string, afterPhoto: string): Promise<boolean>;
   /** Newest first. */
   duties(filter: DutyFilter): Promise<DutyRecord[]>;
+  /** Store an image (e.g. a signature) in the photo store. */
+  savePhoto(id: string, data: string, at: string): Promise<void>;
+  /** Insert or replace a delivery trip. */
+  putTrip(rec: TripRecord): Promise<void>;
+  trip(id: string): Promise<TripRecord | null>;
+  /** Newest first. */
+  trips(filter: TripFilter): Promise<TripRecord[]>;
+  deleteTrip(id: string): Promise<boolean>;
 }
 
 /* ---------------- MongoDB implementation ---------------- */
@@ -290,6 +340,41 @@ export function mongoStore(): Store {
         .toArray();
       return rows.map(({ _id, ...r }) => ({ ...r, id: _id }));
     },
+    async savePhoto(id, data, at) {
+      const d = await db();
+      await d.collection<{ _id: string; data: string; at: string }>('attendance_photos').replaceOne({ _id: id }, { data, at }, { upsert: true });
+    },
+    async putTrip(rec) {
+      const d = await db();
+      await d.collection<TripRecord & { _id: string }>('delivery_trips').replaceOne({ _id: rec.id }, { ...rec }, { upsert: true });
+    },
+    async trip(id) {
+      const d = await db();
+      const doc = await d.collection<TripRecord & { _id: string }>('delivery_trips').findOne({ _id: id });
+      if (!doc) return null;
+      const { _id, ...r } = doc;
+      return { ...r, id: _id };
+    },
+    async trips(f) {
+      const d = await db();
+      const q: Record<string, unknown> = {};
+      if (f.staffId) q.staffId = f.staffId;
+      if (f.from || f.to) q.date = { ...(f.from ? { $gte: f.from } : {}), ...(f.to ? { $lte: f.to } : {}) };
+      const rows = await d
+        .collection<TripRecord & { _id: string }>('delivery_trips')
+        .find(q)
+        .sort({ startedAt: -1 })
+        .limit(Math.min(f.limit ?? 2000, 5000))
+        .toArray();
+      return rows.map(({ _id, ...r }) => ({ ...r, id: _id }));
+    },
+    async deleteTrip(id) {
+      const d = await db();
+      const rec = await d.collection<TripRecord & { _id: string }>('delivery_trips').findOneAndDelete({ _id: id });
+      if (!rec) return false;
+      if (rec.signatureId) await d.collection<{ _id: string }>('attendance_photos').deleteOne({ _id: rec.signatureId });
+      return true;
+    },
     async deletePunch(id) {
       const d = await db();
       const rec = await d.collection<PunchRecord & { _id: string }>('attendance').findOneAndDelete({ _id: id });
@@ -306,6 +391,7 @@ export function memoryStore(): Store {
   const s: Snapshot = { rev: 0, settings: null, customers: [], receipts: [], days: {}, lpgDays: {}, wineDays: {} };
   const punchRows: PunchRecord[] = [];
   const dutyRows: DutyRecord[] = [];
+  const tripRows = new Map<string, TripRecord>();
   const photos = new Map<string, string>();
   return {
     async settings() {
@@ -366,6 +452,30 @@ export function memoryStore(): Store {
         .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
         .slice(0, f.limit ?? 2000)
         .map((r) => structuredClone(r));
+    },
+    async savePhoto(id, data) {
+      photos.set(id, data);
+    },
+    async putTrip(rec) {
+      tripRows.set(rec.id, structuredClone(rec));
+    },
+    async trip(id) {
+      const r = tripRows.get(id);
+      return r ? structuredClone(r) : null;
+    },
+    async trips(f) {
+      return [...tripRows.values()]
+        .filter((r) => (!f.staffId || r.staffId === f.staffId) && (!f.from || r.date >= f.from) && (!f.to || r.date <= f.to))
+        .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+        .slice(0, f.limit ?? 2000)
+        .map((r) => structuredClone(r));
+    },
+    async deleteTrip(id) {
+      const r = tripRows.get(id);
+      if (!r) return false;
+      if (r.signatureId) photos.delete(r.signatureId);
+      tripRows.delete(id);
+      return true;
     },
     async deletePunch(id) {
       const i = punchRows.findIndex((r) => r.id === id);

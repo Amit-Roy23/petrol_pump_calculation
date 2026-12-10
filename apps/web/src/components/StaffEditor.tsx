@@ -152,7 +152,7 @@ export function StaffModal({ staff, onClose, onSaved, onDelete }: { staff: Staff
             </Field>
           </div>
           <p className="mt-2 text-xs text-ink-3">{s.pinHash ? t('pinIsSet') : t('pinHintNew')}</p>
-          {managerLoginMissing && <p className="mt-1 text-xs font-semibold text-bad">{t('managerLoginHint')}</p>}
+          {managerLoginMissing && <p className="mt-1 text-xs font-semibold text-bad">{t('loginNeedsPhonePin')}</p>}
         </div>
 
         <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold">

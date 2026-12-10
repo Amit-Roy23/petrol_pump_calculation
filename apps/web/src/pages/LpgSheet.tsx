@@ -6,6 +6,7 @@ import type { LpgConnection, LpgCylinder, LpgDay, LpgItem, LpgPayMode, LpgQtyRow
 import { cn, parseAmountExpr, rupee, uid } from '../lib/util';
 import { Card, DateNav, Lcd, MoneyInput, Segmented } from '../components/ui';
 import { LineItemsEditor } from '../components/EntryList';
+import { DeliveryRegister } from '../components/DeliveryRegister';
 
 /** Letter badge matching the client's printed form: (A), (B), (C), (D). */
 function Badge({ children, tone = 'bg-ink text-bg' }: { children: React.ReactNode; tone?: string }) {
@@ -140,6 +141,8 @@ export default function LpgSheet() {
       </div>
 
       <StockCard calc={calc} locked={locked} onMove={(cylId, patch) => edit((d) => (d.stock[cylId] = { ...(d.stock[cylId] ?? { received: 0, emptySent: 0, defectiveFound: 0, defectiveSent: 0 }), ...patch }))} />
+
+      <DeliveryRegister date={date} refillQty={Object.fromEntries(Object.entries(day.refills).map(([id, r]) => [id, r.qty]))} />
 
       <input className="input text-sm" placeholder={t('remark')} value={day.remark} disabled={locked} onChange={(e) => edit((d) => (d.remark = e.target.value))} />
     </div>

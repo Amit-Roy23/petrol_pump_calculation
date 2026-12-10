@@ -111,6 +111,8 @@ export interface GodownWork {
     refunds: GodownEntry[];
     godownAt: string | null;
   } | null;
+  /** The day's delivery trips (counts only). */
+  trips?: Pick<DeliveryTrip, 'id' | 'staffName' | 'vehicleNo' | 'startedAt' | 'closedAt' | 'cylinders'>[];
 }
 
 export interface GodownSave {
@@ -139,6 +141,56 @@ export interface DutyRecord {
   beforePhotoId: string;
   finishedAt: string | null;
   afterPhotoId: string | null;
+}
+
+/** Cylinders of one type on a delivery trip. */
+export interface TripCylinders {
+  outFull: number;
+  inFull: number;
+  inEmpty: number;
+}
+
+/** One LPG delivery trip (see api/_lib/trips.ts). */
+export interface DeliveryTrip {
+  id: string;
+  date: string;
+  staffId: string;
+  staffName: string;
+  startedAt: string;
+  closedAt: string | null;
+  vehicleNo: string;
+  driverName: string;
+  helperName: string;
+  kmStart: number;
+  kmEnd: number | null;
+  cylinders: Record<string, TripCylinders>;
+  signatureId: string | null;
+  note: string;
+  editedBy?: string;
+  editedAt?: string;
+}
+
+export interface TripsWork {
+  me: { id: string; name: string };
+  serverTime: string;
+  cylinders: { id: string; name: string; nameBn: string }[];
+  trips: DeliveryTrip[];
+  suggest: { vehicles: string[]; drivers: string[]; helpers: string[]; lastKm: Record<string, number> };
+}
+
+export type TripInput = { date?: string; vehicleNo?: string; driverName?: string; helperName?: string; kmStart?: number; kmEnd?: number | null; cylinders?: Record<string, Partial<TripCylinders>>; note?: string };
+
+/** Totals of a trip: sale = out full − in full. */
+export function tripTotals(t: Pick<DeliveryTrip, 'cylinders' | 'kmStart' | 'kmEnd'>) {
+  let outFull = 0;
+  let inFull = 0;
+  let inEmpty = 0;
+  for (const c of Object.values(t.cylinders ?? {})) {
+    outFull += c.outFull ?? 0;
+    inFull += c.inFull ?? 0;
+    inEmpty += c.inEmpty ?? 0;
+  }
+  return { outFull, inFull, inEmpty, sold: outFull - inFull, distance: t.kmEnd === null || t.kmEnd === undefined ? null : t.kmEnd - t.kmStart };
 }
 
 export class AttendanceError extends Error {
@@ -207,7 +259,15 @@ export const attendanceApi = {
   duties: (token: string) => call<{ tasks: DutyTask[]; duties: DutyRecord[]; serverTime: string }>('duties', { token }),
   dutyStart: (token: string, taskId: string, photo: string) => call<{ ok: true; duty: DutyRecord }>('duty-start', { token, method: 'POST', body: { taskId, photo } }),
   dutyFinish: (token: string, id: string, photo: string) => call<{ ok: true; duty: DutyRecord }>('duty-finish', { token, method: 'POST', body: { id, photo } }),
+  trips: (token: string) => call<TripsWork>('trips', { token }),
+  tripStart: (token: string, body: TripInput) => call<{ ok: true; trip: DeliveryTrip }>('trip-start', { token, method: 'POST', body }),
+  tripUpdate: (token: string, id: string, body: TripInput) => call<{ ok: true; trip: DeliveryTrip }>('trip-update', { token, method: 'POST', body: { ...body, id } }),
+  tripClose: (token: string, id: string, body: { cylinders: Record<string, Partial<TripCylinders>>; kmEnd: number; signature: string; note?: string }) =>
+    call<{ ok: true; trip: DeliveryTrip }>('trip-close', { token, method: 'POST', body: { ...body, id } }),
   // Owner
+  tripList: (from: string, to: string) => call<{ trips: DeliveryTrip[] }>('trip-list', { token: tokenStore.get(), query: { from, to } }),
+  tripEdit: (id: string, body: TripInput) => call<{ ok: true; trip: DeliveryTrip }>('trip-edit', { token: tokenStore.get(), method: 'POST', body: { ...body, id } }),
+  tripDelete: (id: string) => call<{ ok: true }>('trip-delete', { token: tokenStore.get(), method: 'POST', query: { id } }),
   dutyList: (from: string, to: string) => call<{ duties: DutyRecord[]; tasks: DutyTask[] }>('duty-list', { token: tokenStore.get(), query: { from, to } }),
   list: (from: string, to: string) => call<{ punches: Punch[]; openShiftHours: number }>('list', { token: tokenStore.get(), query: { from, to } }),
   photo: (id: string) => call<{ data: string }>('photo', { token: tokenStore.get(), query: { id } }),

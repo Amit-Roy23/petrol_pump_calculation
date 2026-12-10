@@ -249,6 +249,8 @@ export function GodownStock({ token, onLogout }: { token: string; onLogout: () =
             }}
           />
 
+          {work.trips && work.trips.length > 0 && <TripsToday trips={work.trips} cylName={cylName} lang={lang} />}
+
           {!locked && (
             <div className="sticky bottom-20 z-30">
               <button className={cn('btn-primary w-full py-3 text-base shadow-card', !dirty && 'opacity-80')} onClick={() => void save()} disabled={busy || !dirty}>
@@ -259,6 +261,47 @@ export function GodownStock({ token, onLogout }: { token: string; onLogout: () =
         </>
       )}
     </div>
+  );
+}
+
+/** The delivery boys' trips of the day, read-only, so the keeper can match vehicles going out and coming back. */
+function TripsToday({ trips, cylName, lang }: { trips: NonNullable<GodownWork['trips']>; cylName: (id: string) => string; lang: string }) {
+  const { t } = useStore();
+  const time = (iso: string) => new Date(iso).toLocaleTimeString(lang === 'bn' ? 'bn-IN' : 'en-IN', { hour: '2-digit', minute: '2-digit' });
+  return (
+    <Card className="overflow-hidden">
+      <div className="flex items-start gap-2.5 border-b border-line px-4 py-3">
+        <Truck className="mt-0.5 h-5 w-5 text-cng" />
+        <h2 className="font-display text-base font-bold">{t('tripsTitle')}</h2>
+      </div>
+      <div className="divide-y divide-line">
+        {trips.map((x) => (
+          <div key={x.id} className="px-4 py-2.5 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                <b className="num">{x.vehicleNo}</b> · {x.staffName}
+              </span>
+              <span className={cn('num text-xs', !x.closedAt && 'font-semibold text-warn')}>
+                {time(x.startedAt)} → {x.closedAt ? time(x.closedAt) : t('tripOpen')}
+              </span>
+            </div>
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {Object.entries(x.cylinders).map(([id, c]) => (
+                <span key={id} className="chip bg-sunk px-2 py-0.5 text-[11px] text-ink-2">
+                  {cylName(id)}: {t('tripOut')} <b className="num">{c.outFull}</b>
+                  {x.closedAt && (
+                    <>
+                      {' '}
+                      · {t('tripInFull')} <b className="num">{c.inFull}</b> · {t('tripInEmpty')} <b className="num">{c.inEmpty}</b>
+                    </>
+                  )}
+                </span>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </Card>
   );
 }
 
