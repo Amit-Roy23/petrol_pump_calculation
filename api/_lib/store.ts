@@ -50,6 +50,30 @@ export interface PunchRecord {
   business?: string;
 }
 
+/** One cleaning job by a petrol staff member, with a photo before and after. */
+export interface DutyRecord {
+  id: string;
+  staffId: string;
+  staffName: string;
+  business: string;
+  taskId: string;
+  /** Task name when it was done (English / Bengali), so renamed tasks keep their history. */
+  taskName: string;
+  taskNameBn: string;
+  /** Server time (ISO). */
+  startedAt: string;
+  beforePhotoId: string;
+  finishedAt: string | null;
+  afterPhotoId: string | null;
+}
+
+export interface DutyFilter {
+  staffId?: string;
+  from?: string;
+  to?: string;
+  limit?: number;
+}
+
 export interface PunchFilter {
   staffId?: string;
   /** ISO time bounds, inclusive from / exclusive to. */
@@ -70,11 +94,20 @@ export interface Store {
   day(date: string): Promise<Json | null>;
   /** Up to `limit` petrol days before `date`, newest first. */
   daysBefore(date: string, limit: number): Promise<Json[]>;
+  /** One LPG day, or null. */
+  lpgDay(date: string): Promise<Json | null>;
+  /** Every LPG day before `date` (for the running cylinder stock), oldest first. */
+  lpgDaysBefore(date: string): Promise<Json[]>;
   addPunch(rec: PunchRecord, photo: string): Promise<void>;
   /** Newest first. */
   punches(filter: PunchFilter): Promise<PunchRecord[]>;
   photo(id: string): Promise<string | null>;
   deletePunch(id: string): Promise<boolean>;
+  /** Cleaning duties: start stores the before photo, finish the after photo. */
+  addDuty(rec: DutyRecord, beforePhoto: string): Promise<void>;
+  finishDuty(id: string, finishedAt: string, afterPhotoId: string, afterPhoto: string): Promise<boolean>;
+  /** Newest first. */
+  duties(filter: DutyFilter): Promise<DutyRecord[]>;
 }
 
 /* ---------------- MongoDB implementation ---------------- */
@@ -199,6 +232,16 @@ export function mongoStore(): Store {
       const rows = await d.collection<DayDoc>('days').find({ _id: { $lt: date } }).sort({ _id: -1 }).limit(limit).toArray();
       return rows.map((r) => r.value);
     },
+    async lpgDay(date) {
+      const d = await db();
+      const doc = await d.collection<DayDoc>('lpg_days').findOne({ _id: date });
+      return doc?.value ?? null;
+    },
+    async lpgDaysBefore(date) {
+      const d = await db();
+      const rows = await d.collection<DayDoc>('lpg_days').find({ _id: { $lt: date } }).sort({ _id: 1 }).toArray();
+      return rows.map((r) => r.value);
+    },
     async addPunch(rec, photo) {
       const d = await db();
       await d.collection<{ _id: string; data: string; at: string }>('attendance_photos').insertOne({ _id: rec.photoId, data: photo, at: rec.at });
@@ -222,6 +265,31 @@ export function mongoStore(): Store {
       const doc = await d.collection<{ _id: string; data: string }>('attendance_photos').findOne({ _id: id });
       return doc?.data ?? null;
     },
+    async addDuty(rec, photo) {
+      const d = await db();
+      await d.collection<{ _id: string; data: string; at: string }>('attendance_photos').insertOne({ _id: rec.beforePhotoId, data: photo, at: rec.startedAt });
+      await d.collection<DutyRecord & { _id: string }>('duties').insertOne({ ...rec, _id: rec.id });
+    },
+    async finishDuty(id, finishedAt, afterPhotoId, photo) {
+      const d = await db();
+      const r = await d.collection<DutyRecord & { _id: string }>('duties').updateOne({ _id: id, finishedAt: null }, { $set: { finishedAt, afterPhotoId } });
+      if (!r.modifiedCount) return false;
+      await d.collection<{ _id: string; data: string; at: string }>('attendance_photos').insertOne({ _id: afterPhotoId, data: photo, at: finishedAt });
+      return true;
+    },
+    async duties(f) {
+      const d = await db();
+      const q: Record<string, unknown> = {};
+      if (f.staffId) q.staffId = f.staffId;
+      if (f.from || f.to) q.startedAt = { ...(f.from ? { $gte: f.from } : {}), ...(f.to ? { $lt: f.to } : {}) };
+      const rows = await d
+        .collection<DutyRecord & { _id: string }>('duties')
+        .find(q)
+        .sort({ startedAt: -1 })
+        .limit(Math.min(f.limit ?? 2000, 5000))
+        .toArray();
+      return rows.map(({ _id, ...r }) => ({ ...r, id: _id }));
+    },
     async deletePunch(id) {
       const d = await db();
       const rec = await d.collection<PunchRecord & { _id: string }>('attendance').findOneAndDelete({ _id: id });
@@ -237,6 +305,7 @@ export function mongoStore(): Store {
 export function memoryStore(): Store {
   const s: Snapshot = { rev: 0, settings: null, customers: [], receipts: [], days: {}, lpgDays: {}, wineDays: {} };
   const punchRows: PunchRecord[] = [];
+  const dutyRows: DutyRecord[] = [];
   const photos = new Map<string, string>();
   return {
     async settings() {
@@ -256,6 +325,15 @@ export function memoryStore(): Store {
         .slice(0, limit)
         .map((d) => structuredClone(s.days[d]));
     },
+    async lpgDay(date) {
+      return s.lpgDays[date] ? structuredClone(s.lpgDays[date]) : null;
+    },
+    async lpgDaysBefore(date) {
+      return Object.keys(s.lpgDays)
+        .filter((d) => d < date)
+        .sort()
+        .map((d) => structuredClone(s.lpgDays[d]));
+    },
     async addPunch(rec, photo) {
       punchRows.push(structuredClone(rec));
       photos.set(rec.photoId, photo);
@@ -269,6 +347,25 @@ export function memoryStore(): Store {
     },
     async photo(id) {
       return photos.get(id) ?? null;
+    },
+    async addDuty(rec, photo) {
+      dutyRows.push(structuredClone(rec));
+      photos.set(rec.beforePhotoId, photo);
+    },
+    async finishDuty(id, finishedAt, afterPhotoId, photo) {
+      const r = dutyRows.find((x) => x.id === id && !x.finishedAt);
+      if (!r) return false;
+      r.finishedAt = finishedAt;
+      r.afterPhotoId = afterPhotoId;
+      photos.set(afterPhotoId, photo);
+      return true;
+    },
+    async duties(f) {
+      return dutyRows
+        .filter((r) => (!f.staffId || r.staffId === f.staffId) && (!f.from || r.startedAt >= f.from) && (!f.to || r.startedAt < f.to))
+        .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+        .slice(0, f.limit ?? 2000)
+        .map((r) => structuredClone(r));
     },
     async deletePunch(id) {
       const i = punchRows.findIndex((r) => r.id === id);

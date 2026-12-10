@@ -48,11 +48,12 @@ export interface Staff {
   pinHash?: string;
   /** Parts of the business this person works in (absent = petrol only). */
   businesses?: Business[];
-  /** manager = logs in to the main app (no settings / logins / unlocking days); default staff. */
+  /** manager = logs in to the main app (no settings / logins / unlocking days); godown / delivery = LPG only; default staff. */
   role?: StaffRole;
 }
 
-export type StaffRole = 'staff' | 'manager';
+/** godown = LPG godown keeper (cylinder stock only), delivery = LPG delivery boy (punch only). */
+export type StaffRole = 'staff' | 'manager' | 'godown' | 'delivery';
 
 /** Pump location for checking punches are made at the pump. */
 export interface AttendanceSettings {
@@ -181,6 +182,8 @@ export interface DayClosing {
   denominations: Record<string, number>;
   otherCash: LineItem[];
   expenses: LineItem[];
+  /** Cash deposited in the bank today (taken out of the drawer). */
+  bank?: LineItem[];
 }
 
 /** Tanker / invoice delivery of fuel into the tanks. */
@@ -277,6 +280,8 @@ export interface LpgSettings {
   items: LpgItem[];
   /** Usual new-connection charge, pre-filled when adding one. */
   newConnectionRatePaise: number;
+  /** Settings schema version; 2 adds FTL 5 kg and Zip lite 10 kg. */
+  version?: number;
 }
 
 /**
@@ -292,22 +297,38 @@ export interface LpgQtyRow {
 
 export type LpgPayMode = 'cash' | 'online' | 'due';
 
-/** New connection or TV-in (transfer voucher in), one per customer. */
+/**
+ * New connection or TV-in (transfer voucher in). `qty` full cylinders leave
+ * the godown with it (older entries have no qty and count as 1).
+ */
 export interface LpgConnection {
   id: string;
   kind: 'new' | 'tvin';
   cylinderId: string;
+  /** Cylinders given out; missing = 1. */
+  qty?: number;
+  /** Total amount for this entry (all cylinders). */
   amountPaise: number;
   mode: LpgPayMode;
   note: string;
+  /** Set when a godown keeper entered it: their staff id / name. */
+  by?: string;
+  byName?: string;
 }
 
-/** TV return / termination: deposit refunded to a customer who surrenders a cylinder. */
+/**
+ * TV return / TV out (termination): the customer surrenders cylinders, which
+ * come back into the godown as empties; the deposit refunded is `amountPaise`.
+ */
 export interface LpgRefund {
   id: string;
   cylinderId: string;
+  /** Cylinders taken back; missing = 1. */
+  qty?: number;
   amountPaise: number;
   note: string;
+  by?: string;
+  byName?: string;
 }
 
 /** Cylinder movements other than sales, per cylinder type. */
@@ -335,6 +356,9 @@ export interface LpgDay {
   remark: string;
   locked: boolean;
   updatedAt: string;
+  /** Last time the godown keeper saved stock / TV entries for this day. */
+  godownAt?: string;
+  godownBy?: string;
 }
 
 /* ---------------- Wine shop ---------------- */

@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Banknote, Coins, Lock, Printer, Smartphone } from 'lucide-react';
+import { Banknote, Coins, Landmark, Lock, Printer, Smartphone } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { computeDay, NOTE_VALUES, visibleMethods } from '../lib/compute';
 import { cn, litresFmt, rupee } from '../lib/util';
@@ -118,14 +118,23 @@ export default function Closing() {
           <Card className="p-4 sm:p-5">
             <SectionTitle title={t('expectedCash')} />
             <div className="space-y-1.5 text-sm">
-              {calc.sheets.map((s) => (
-                <div key={s.machine.id} className="flex justify-between">
-                  <span className="text-ink-2">
-                    {t('cash')} · {t('machine')} {s.machine.name}
-                  </span>
-                  <span className="num">{rupee(s.cashPaise)}</span>
-                </div>
-              ))}
+              {/* Every shift's cash, filled in automatically from the Meter Sheet */}
+              <div className="label">{t('shiftCashTitle')}</div>
+              {calc.sheets.flatMap((s) =>
+                s.shifts.map((x) => (
+                  <div key={x.shift.id} className="flex justify-between gap-3">
+                    <span className="min-w-0 truncate text-ink-2">
+                      {t('machine')} {s.machine.name} · {x.label}
+                      {x.staffName && <span className="text-ink-3"> · {x.staffName}</span>}
+                    </span>
+                    <span className="num shrink-0">{rupee(x.cashPaise)}</span>
+                  </div>
+                ))
+              )}
+              <div className="flex justify-between border-t border-line pt-1.5 font-semibold">
+                <span>{t('totalShiftCash')}</span>
+                <span className="num">{rupee(calc.cashPaise)}</span>
+              </div>
               {calc.receiptsCashPaise > 0 && (
                 <div className="flex justify-between">
                   <span className="text-ink-2">{t('dueReceivedCash')}</span>
@@ -183,6 +192,28 @@ export default function Closing() {
               <span>{t('expectedCash')}</span>
               <span className="num text-lg">{rupee(calc.expectedCashPaise)}</span>
             </div>
+          </Card>
+
+          {/* Bank deposit and today's total balance */}
+          <Card className="p-4 sm:p-5">
+            <SectionTitle title={t('todayBalanceTitle')} />
+            <div className="space-y-1.5 text-sm">
+              <div className="flex justify-between">
+                <span className="text-ink-2">{calc.denominationsEntered ? t('countedCash') : t('expectedCash')}</span>
+                <span className="num">{rupee(calc.denominationsEntered ? calc.countedCashPaise : calc.expectedCashPaise)}</span>
+              </div>
+            </div>
+            <div className="mt-3">
+              <div className="label flex items-center gap-1.5">
+                <Landmark className="h-3.5 w-3.5" /> {t('todayBank')}
+              </div>
+              <LineItemsEditor items={day.closing.bank ?? []} disabled={locked} placeholder={t('bankPlaceholder')} onChange={(next) => updateDay(date, (d) => (d.closing.bank = next))} />
+            </div>
+            <div className="mt-4 flex items-center justify-between gap-3 border-t border-dashed border-line pt-3">
+              <span className="font-display font-bold">{t('todayTotalBalance')}</span>
+              <Lcd value={rupee(calc.totalBalancePaise)} size="md" ghost={calc.totalBalancePaise === 0} />
+            </div>
+            <p className="mt-2 text-[11px] text-ink-3">{calc.denominationsEntered ? t('balanceFromCount') : t('balanceFromExpected')}</p>
           </Card>
 
           <Card className="p-4 sm:p-5">

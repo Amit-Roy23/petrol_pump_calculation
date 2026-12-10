@@ -289,6 +289,10 @@ export interface DayCalc {
   netAfterExpensesPaise: number;
   /** Cash that should physically be in the drawer. */
   expectedCashPaise: number;
+  /** Cash deposited in the bank today. */
+  bankPaise: number;
+  /** Today's total balance: cash in hand (counted, else expected) − bank deposit. */
+  totalBalancePaise: number;
   countedCashPaise: number;
   /** counted − expected. */
   cashDiffPaise: number;
@@ -600,6 +604,7 @@ export function computeDay(data: AppData, day: DayRecord): DayCalc {
   const totalExpensesPaise = expensesPaise + shiftExpensesPaise;
   const expectedCashPaise = cashPaise + receiptsCashPaise + otherCashPaise - expensesPaise;
   const countedCashPaise = denominationTotal(day.closing.denominations);
+  const bankPaise = sumPaise(day.closing.bank ?? []);
 
   return {
     day,
@@ -625,6 +630,8 @@ export function computeDay(data: AppData, day: DayRecord): DayCalc {
     totalExpensesPaise,
     netAfterExpensesPaise: salePaise - totalExpensesPaise,
     expectedCashPaise,
+    bankPaise,
+    totalBalancePaise: (countedCashPaise > 0 ? countedCashPaise : expectedCashPaise) - bankPaise,
     countedCashPaise,
     cashDiffPaise: countedCashPaise - expectedCashPaise,
     totalOnlinePaise: onlinePaise + receiptsOnlinePaise,

@@ -3,8 +3,10 @@ import { hashPin, issueManagerToken, issueStaffToken, readToken } from './auth';
 import { ledgerAccess } from './access';
 import { missingEnv } from './env';
 import { bearer, queryParam, readJson, send, type Req, type Res } from './http';
-import type { Json, PunchRecord, Store } from './store';
+import type { DutyRecord, Json, PunchRecord, Store } from './store';
+import { dutyTasks } from './duties';
 import { WorkError, petrolSave, petrolView, type SaveBody } from './staffwork';
+import { lpgSave, lpgView, type GodownSaveBody } from './lpgwork';
 
 interface StaffRow {
   id: string;
@@ -18,8 +20,16 @@ interface StaffRow {
 
 export const BUSINESSES = ['petrol', 'lpg', 'wine'] as const;
 
-/** Parts a staff member works in (older records = petrol only). */
-export function staffBusinesses(s: StaffRow): string[] {
+/** staff (default), manager, godown (LPG godown keeper) or delivery (LPG delivery boy). */
+export const STAFF_ROLES = ['staff', 'manager', 'godown', 'delivery'] as const;
+export function staffRole(s: { role?: string }): (typeof STAFF_ROLES)[number] {
+  return (STAFF_ROLES as readonly string[]).includes(s.role ?? '') ? (s.role as (typeof STAFF_ROLES)[number]) : 'staff';
+}
+
+/** Parts a staff member works in (older records = petrol only). Godown keepers and delivery boys are LPG only. */
+export function staffBusinesses(s: Pick<StaffRow, 'businesses' | 'role'>): string[] {
+  const role = staffRole(s);
+  if (role === 'godown' || role === 'delivery') return ['lpg'];
   const b = (s.businesses ?? []).filter((x) => (BUSINESSES as readonly string[]).includes(x));
   return b.length ? b : ['petrol'];
 }
@@ -68,7 +78,7 @@ const fail = (res: Res, status: number, error: string) => send(res, status, { er
 
 /**
  * /api/attendance?action=…
- *   staff-login (POST, public)  {phone, pin, as?: 'manager'} → staff token, or a manager token
+ *   staff-login (POST, public)  {phone, pin, as?: 'manager' | 'godown' | 'delivery'} → staff token, or a manager token
  *   status      (GET, staff)    → staff, last punch, recent punches, pump location
  *   punch       (POST, staff)   {type, photo, lat, lng, accuracy, clientAt}
  *   list        (GET, owner)    ?from&to → punches (no photos)
@@ -76,6 +86,12 @@ const fail = (res: Res, status: number, error: string) => send(res, status, { er
  *   delete      (POST, owner)   ?id
  *   petrol      (GET, staff)    ?date → meter sheet with only the staff member's own money
  *   petrol-save (POST, staff)   {date, machineId, shift, newCustomers?, submit?}
+ *   lpg         (GET, godown)   ?date → cylinder stock, TV in / TV out counts (no money)
+ *   lpg-save    (POST, godown)  {date, stock?, connections?, refunds?}
+ *   duties      (GET, staff)    → cleaning task list + the staff member's recent duties
+ *   duty-start  (POST, staff)   {taskId, photo} → before photo
+ *   duty-finish (POST, staff)   {id, photo} → after photo
+ *   duty-list   (GET, owner / petrol manager) ?from&to → everyone's duties (no photos)
  */
 export function attendanceHandler(getStore: () => Store, now: () => Date = () => new Date()) {
   return async function attendance(req: Req, res: Res) {
@@ -96,24 +112,69 @@ export function attendanceHandler(getStore: () => Store, now: () => Date = () =>
           await new Promise((r) => setTimeout(r, 700)); // slow down guessing
           return fail(res, 401, 'Wrong mobile number or PIN');
         }
+        const role = staffRole(staff);
         if (body.as === 'manager') {
-          if (staff.role !== 'manager') return fail(res, 403, 'This login is not a manager – use the Staff tab');
+          if (role !== 'manager') return fail(res, 403, 'This login is not a manager – use the Staff tab');
           return send(res, 200, { ...issueManagerToken(staff.id, staff.pinHash!), role: 'manager', staff: { id: staff.id, name: staff.name } });
         }
-        return send(res, 200, { ...issueStaffToken(staff.id, staff.pinHash!), staff: { id: staff.id, name: staff.name, businesses: staffBusinesses(staff) } });
+        if (body.as === 'godown' && role !== 'godown') return fail(res, 403, 'This login is not a godown keeper – use the Staff tab');
+        if (body.as === 'delivery' && role !== 'delivery') return fail(res, 403, 'This login is not a delivery boy – use the Staff tab');
+        return send(res, 200, { ...issueStaffToken(staff.id, staff.pinHash!), staff: { id: staff.id, name: staff.name, businesses: staffBusinesses(staff), role } });
       }
 
       const token = readToken(bearer(req));
       if (!token) return fail(res, 401, 'Login required');
 
       /* ---------- staff actions ---------- */
-      if (action === 'status' || action === 'punch' || action === 'petrol' || action === 'petrol-save') {
+      if (['status', 'punch', 'petrol', 'petrol-save', 'lpg', 'lpg-save', 'duties', 'duty-start', 'duty-finish'].includes(action)) {
         if (token.role !== 'staff') return fail(res, 403, 'Staff login required');
         const settings = await store.settings();
         const staff = staffList(settings).find((s) => s.id === token.sid);
         // Deactivated or PIN changed → signed out.
         if (!staff || staff.active === false || !staff.pinHash || staff.pinHash.slice(0, 12) !== token.ph) return fail(res, 401, 'Login required');
         const fence = geofence(settings);
+
+        /* LPG godown: cylinder stock and TV in / TV out, for the godown keeper only. */
+        if (action === 'lpg' || action === 'lpg-save') {
+          if (staffRole(staff) !== 'godown') return fail(res, 403, 'Only the godown keeper can fill the cylinder stock');
+          const me = { id: staff.id, name: staff.name };
+          try {
+            if (action === 'lpg') return send(res, 200, await lpgView(store, me, queryParam(req, 'date') ?? '', now()));
+            if (req.method !== 'POST') return fail(res, 405, 'Method not allowed');
+            return send(res, 200, await lpgSave(store, me, ((await readJson(req)) ?? {}) as GodownSaveBody, now()));
+          } catch (e) {
+            if (e instanceof WorkError) return fail(res, e.status, e.message);
+            throw e;
+          }
+        }
+
+        /* Cleaning duties at the petrol pump: a photo before and after each job. */
+        if (action === 'duties' || action === 'duty-start' || action === 'duty-finish') {
+          if (!staffBusinesses(staff).includes('petrol')) return fail(res, 403, 'You are not set up to work at the petrol pump');
+          const tasks = dutyTasks(settings);
+          if (action === 'duties') {
+            const recent = await store.duties({ staffId: staff.id, from: new Date(now().getTime() - 3 * 86400_000).toISOString(), limit: 60 });
+            return send(res, 200, { tasks, duties: recent, serverTime: now().toISOString() });
+          }
+          if (req.method !== 'POST') return fail(res, 405, 'Method not allowed');
+          const b = ((await readJson(req)) ?? {}) as { taskId?: string; id?: string; photo?: string };
+          if (typeof b.photo !== 'string' || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(b.photo) || b.photo.length > MAX_PHOTO) return fail(res, 400, 'A photo is required');
+          const at = now().toISOString();
+          if (action === 'duty-start') {
+            const task = tasks.find((x) => x.id === b.taskId);
+            if (!task) return fail(res, 400, 'Pick a job from the list');
+            const rec: DutyRecord = { id: randomUUID(), staffId: staff.id, staffName: staff.name, business: 'petrol', taskId: task.id, taskName: task.name, taskNameBn: task.nameBn, startedAt: at, beforePhotoId: randomUUID(), finishedAt: null, afterPhotoId: null };
+            await store.addDuty(rec, b.photo);
+            return send(res, 200, { ok: true, duty: rec });
+          }
+          // duty-finish: only your own job, only once.
+          const mine = (await store.duties({ staffId: staff.id, from: new Date(now().getTime() - 2 * 86400_000).toISOString(), limit: 200 })).find((x) => x.id === b.id);
+          if (!mine) return fail(res, 404, 'Job not found – start it again');
+          if (mine.finishedAt) return fail(res, 409, 'This job is already finished');
+          const afterPhotoId = randomUUID();
+          if (!(await store.finishDuty(mine.id, at, afterPhotoId, b.photo))) return fail(res, 409, 'This job is already finished');
+          return send(res, 200, { ok: true, duty: { ...mine, finishedAt: at, afterPhotoId } });
+        }
 
         /* Petrol pump work: the staff member's own shift on the meter sheet. */
         if (action === 'petrol' || action === 'petrol-save') {
@@ -131,7 +192,7 @@ export function attendanceHandler(getStore: () => Store, now: () => Date = () =>
 
         if (action === 'status') {
           const recent = await store.punches({ staffId: staff.id, limit: 20 });
-          return send(res, 200, { staff: { id: staff.id, name: staff.name, businesses: staffBusinesses(staff) }, businessNames: businessNames(settings), stationName: String(settings?.stationName ?? ''), last: recent[0] ?? null, recent, geofence: fence, serverTime: now().toISOString(), openShiftHours: OPEN_SHIFT_HOURS });
+          return send(res, 200, { staff: { id: staff.id, name: staff.name, businesses: staffBusinesses(staff), role: staffRole(staff) }, businessNames: businessNames(settings), stationName: String(settings?.stationName ?? ''), last: recent[0] ?? null, recent, geofence: fence, serverTime: now().toISOString(), openShiftHours: OPEN_SHIFT_HOURS });
         }
 
         // punch
@@ -174,9 +235,16 @@ export function attendanceHandler(getStore: () => Store, now: () => Date = () =>
       /* ---------- owner (and manager: viewing only) actions ---------- */
       const access = await ledgerAccess(bearer(req), store);
       if (!access) return fail(res, 403, 'Owner login required');
+      // A manager sees only the parts they work in.
+      const parts = access.role === 'manager' ? staffBusinesses(access.staff) : [...BUSINESSES];
       if (action === 'list') {
         const rows = await store.punches({ from: queryParam(req, 'from') || undefined, to: queryParam(req, 'to') || undefined, staffId: queryParam(req, 'staffId') || undefined });
-        return send(res, 200, { punches: rows, openShiftHours: OPEN_SHIFT_HOURS });
+        return send(res, 200, { punches: rows.filter((p) => parts.includes(p.business ?? 'petrol')), openShiftHours: OPEN_SHIFT_HOURS });
+      }
+      if (action === 'duty-list') {
+        if (!parts.includes('petrol')) return fail(res, 403, 'Petrol pump only');
+        const rows = await store.duties({ from: queryParam(req, 'from') || undefined, to: queryParam(req, 'to') || undefined, staffId: queryParam(req, 'staffId') || undefined });
+        return send(res, 200, { duties: rows, tasks: dutyTasks(await store.settings()) });
       }
       if (action === 'photo') {
         const data = await store.photo(queryParam(req, 'id') ?? '');

@@ -4,7 +4,7 @@ import { useStore } from '../lib/store';
 import { AttendanceError, attendanceApi, fmtDistance, fmtMinutes, mapLink, toSessions, type Punch, type Session } from '../lib/attendance';
 import { staffList } from '../lib/compute';
 import { cn, downloadFile, shiftDate, todayISO } from '../lib/util';
-import { BUSINESS_LIST, BUSINESS_META } from '../lib/staff';
+import { BUSINESS_LIST, BUSINESS_META, staffBusinesses } from '../lib/staff';
 import type { Business } from '../lib/types';
 import { Card, Field, Modal, Segmented } from './ui';
 
@@ -15,7 +15,7 @@ const startOf = (d: string) => new Date(`${d}T00:00:00`).toISOString();
 
 /** Photo thumbnails are fetched once and cached for the session. */
 const photoCache = new Map<string, Promise<string>>();
-function usePhoto(id: string | undefined) {
+export function usePhoto(id: string | undefined) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
     if (!id) return;
@@ -38,7 +38,8 @@ function Thumb({ punch, onOpen }: { punch: Punch; onOpen: () => void }) {
   );
 }
 
-export function PunchRegister() {
+/** Punch in / out register. With `fixedPart`, only that business's punches and staff are shown. */
+export function PunchRegister({ fixedPart }: { fixedPart?: Business } = {}) {
   const { data, t, toast, cloud } = useStore();
   // Attendance always starts from the real date, not the ledger's selected day.
   const date = todayISO();
@@ -47,7 +48,8 @@ export function PunchRegister() {
   const [from, setFrom] = useState(date);
   const [to, setTo] = useState(date);
   const [staffId, setStaffId] = useState('');
-  const [part, setPart] = useState<Business | ''>('');
+  const [partState, setPart] = useState<Business | ''>('');
+  const part: Business | '' = fixedPart ?? partState;
   const [punches, setPunches] = useState<Punch[] | null>(null);
   const [openHours, setOpenHours] = useState(16);
   const [error, setError] = useState('');
@@ -191,24 +193,28 @@ export function PunchRegister() {
               <Field label={t('to')}>
                 <input type="date" className="input py-1.5" value={to} onChange={(e) => e.target.value && (setTo(e.target.value), setPreset('custom'))} />
               </Field>
-              <Field label={t('workingAt')}>
-                <select className="input py-1.5" value={part} onChange={(e) => setPart(e.target.value as Business | '')}>
-                  <option value="">{t('allParts')}</option>
-                  {BUSINESS_LIST.map((b) => (
-                    <option key={b} value={b}>
-                      {t(BUSINESS_META[b].key)}
-                    </option>
-                  ))}
-                </select>
-              </Field>
+              {!fixedPart && (
+                <Field label={t('workingAt')}>
+                  <select className="input py-1.5" value={part} onChange={(e) => setPart(e.target.value as Business | '')}>
+                    <option value="">{t('allParts')}</option>
+                    {BUSINESS_LIST.map((b) => (
+                      <option key={b} value={b}>
+                        {t(BUSINESS_META[b].key)}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
               <Field label={t('worker')}>
                 <select className="input py-1.5" value={staffId} onChange={(e) => setStaffId(e.target.value)}>
                   <option value="">{t('allStaff')}</option>
-                  {staffList(data.settings).map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
+                  {staffList(data.settings)
+                    .filter((s) => !fixedPart || staffBusinesses(s).includes(fixedPart))
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
                 </select>
               </Field>
             </div>
