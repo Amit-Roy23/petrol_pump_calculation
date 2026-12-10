@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, CheckCircle2, Clock, Fingerprint, Gauge, KeyRound, Loader2, LogIn, LogOut, MapPin, RefreshCw, Sparkles, TriangleAlert, UserRound, Warehouse } from 'lucide-react';
+import { Camera, CheckCircle2, Clock, Fingerprint, Gauge, KeyRound, Loader2, LogIn, LogOut, MapPin, RefreshCw, Sparkles, TriangleAlert, Truck, UserRound, Warehouse } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { AttendanceError, attendanceApi, distanceM, fmtDistance, fmtMinutes, staffSession, type Punch, type StaffLoginRole, type StaffStatus } from '../lib/attendance';
 import { cn } from '../lib/util';
@@ -7,6 +7,7 @@ import { BrandMark } from '../components/BrandMark';
 import { StaffPetrol } from './StaffPetrol';
 import { StaffDuties } from './StaffDuties';
 import { GodownStock } from './GodownStock';
+import { DeliveryTrips } from './DeliveryTrips';
 
 /* ------------------------------------------------------------------ */
 /* Staff punch page – opened at …/#/punch on the staff member's phone. */
@@ -31,14 +32,14 @@ export default function Punch() {
   return <StaffApp token={session.token} name={session.name} onLogout={logout} />;
 }
 
-type Tab = 'punch' | 'shift' | 'duties' | 'stock';
+type Tab = 'punch' | 'shift' | 'duties' | 'stock' | 'trips';
 const TAB_KEY = 'fuel-ledger:staff-tab';
 
 /**
  * The staff member's app. Everyone punches in / out; on top of that:
  *  petrol staff – their shift on the meter sheet and the cleaning jobs,
  *  LPG godown keeper – the cylinder stock (TV in / TV out),
- *  LPG delivery boy – punch only.
+ *  LPG delivery boy – their delivery trips (vehicle, cylinders out / in, km, signature).
  */
 function StaffApp({ token, name, onLogout }: { token: string; name: string; onLogout: () => void }) {
   const { t } = useStore();
@@ -46,7 +47,7 @@ function StaffApp({ token, name, onLogout }: { token: string; name: string; onLo
   const [tab, setTabState] = useState<Tab>(() => {
     try {
       const v = localStorage.getItem(TAB_KEY);
-      return v === 'shift' || v === 'duties' || v === 'stock' ? v : 'punch';
+      return v === 'shift' || v === 'duties' || v === 'stock' || v === 'trips' ? v : 'punch';
     } catch {
       return 'punch';
     }
@@ -72,9 +73,10 @@ function StaffApp({ token, name, onLogout }: { token: string; name: string; onLo
 
   const tabs: [Tab, typeof Fingerprint, string][] = [['punch', Fingerprint, t('tabPunch')]];
   if (me?.role === 'godown') tabs.push(['stock', Warehouse, t('tabStock')]);
-  else if (me && me.role !== 'delivery' && me.parts.includes('petrol')) tabs.push(['shift', Gauge, t('myShiftTab')], ['duties', Sparkles, t('tabDuties')]);
+  else if (me?.role === 'delivery') tabs.push(['trips', Truck, t('tabTrips')]);
+  else if (me && me.parts.includes('petrol')) tabs.push(['shift', Gauge, t('myShiftTab')], ['duties', Sparkles, t('tabDuties')]);
   const current: Tab = tabs.some(([k]) => k === tab) ? tab : 'punch';
-  const subtitle = current === 'shift' ? t('myShiftTab') : current === 'duties' ? t('dutiesTitle') : t('stockTitle');
+  const subtitle = current === 'shift' ? t('myShiftTab') : current === 'duties' ? t('dutiesTitle') : current === 'trips' ? t('tripsTitle') : t('stockTitle');
 
   return (
     <div className="paper flex min-h-screen justify-center px-4 pb-28 pt-6 sm:pt-10">
@@ -98,6 +100,7 @@ function StaffApp({ token, name, onLogout }: { token: string; name: string; onLo
             {current === 'shift' && <StaffPetrol token={token} onLogout={onLogout} />}
             {current === 'duties' && <StaffDuties token={token} name={name} onLogout={onLogout} />}
             {current === 'stock' && <GodownStock token={token} onLogout={onLogout} />}
+            {current === 'trips' && <DeliveryTrips token={token} name={name} onLogout={onLogout} />}
           </div>
         )}
       </div>

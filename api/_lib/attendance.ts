@@ -5,6 +5,7 @@ import { missingEnv } from './env';
 import { bearer, queryParam, readJson, send, type Req, type Res } from './http';
 import type { DutyRecord, Json, PunchRecord, Store } from './store';
 import { dutyTasks } from './duties';
+import { tripClose, tripEdit, tripStart, tripUpdate, tripsForDay, tripsView, type TripCloseBody, type TripEditBody, type TripStartBody } from './trips';
 import { WorkError, petrolSave, petrolView, type SaveBody } from './staffwork';
 import { lpgSave, lpgView, type GodownSaveBody } from './lpgwork';
 
@@ -92,6 +93,13 @@ const fail = (res: Res, status: number, error: string) => send(res, status, { er
  *   duty-start  (POST, staff)   {taskId, photo} → before photo
  *   duty-finish (POST, staff)   {id, photo} → after photo
  *   duty-list   (GET, owner / petrol manager) ?from&to → everyone's duties (no photos)
+ *   trips       (GET, delivery) → own recent trips, cylinder list, vehicle / name suggestions
+ *   trip-start  (POST, delivery) {date, vehicleNo, driverName, helperName, kmStart, cylinders: {id: {outFull}}}
+ *   trip-update (POST, delivery) {id, …same} – only while the trip is open
+ *   trip-close  (POST, delivery) {id, cylinders: {id: {inFull, inEmpty}}, kmEnd, signature}
+ *   trip-list   (GET, owner / LPG manager) ?from&to (dates) → trips
+ *   trip-edit   (POST, owner / LPG manager) {id, …} – correct a trip
+ *   trip-delete (POST, owner) ?id
  */
 export function attendanceHandler(getStore: () => Store, now: () => Date = () => new Date()) {
   return async function attendance(req: Req, res: Res) {
@@ -126,7 +134,7 @@ export function attendanceHandler(getStore: () => Store, now: () => Date = () =>
       if (!token) return fail(res, 401, 'Login required');
 
       /* ---------- staff actions ---------- */
-      if (['status', 'punch', 'petrol', 'petrol-save', 'lpg', 'lpg-save', 'duties', 'duty-start', 'duty-finish'].includes(action)) {
+      if (['status', 'punch', 'petrol', 'petrol-save', 'lpg', 'lpg-save', 'duties', 'duty-start', 'duty-finish', 'trips', 'trip-start', 'trip-update', 'trip-close'].includes(action)) {
         if (token.role !== 'staff') return fail(res, 403, 'Staff login required');
         const settings = await store.settings();
         const staff = staffList(settings).find((s) => s.id === token.sid);
@@ -139,9 +147,30 @@ export function attendanceHandler(getStore: () => Store, now: () => Date = () =>
           if (staffRole(staff) !== 'godown') return fail(res, 403, 'Only the godown keeper can fill the cylinder stock');
           const me = { id: staff.id, name: staff.name };
           try {
-            if (action === 'lpg') return send(res, 200, await lpgView(store, me, queryParam(req, 'date') ?? '', now()));
+            if (action === 'lpg') {
+              const date = queryParam(req, 'date') ?? '';
+              const view = await lpgView(store, me, date, now());
+              return send(res, 200, { ...view, trips: await tripsForDay(store, date) });
+            }
             if (req.method !== 'POST') return fail(res, 405, 'Method not allowed');
             return send(res, 200, await lpgSave(store, me, ((await readJson(req)) ?? {}) as GodownSaveBody, now()));
+          } catch (e) {
+            if (e instanceof WorkError) return fail(res, e.status, e.message);
+            throw e;
+          }
+        }
+
+        /* LPG delivery trips: the delivery boy's own register. */
+        if (action === 'trips' || action === 'trip-start' || action === 'trip-update' || action === 'trip-close') {
+          if (staffRole(staff) !== 'delivery') return fail(res, 403, 'Only delivery boys keep delivery trips');
+          const me = { id: staff.id, name: staff.name };
+          try {
+            if (action === 'trips') return send(res, 200, await tripsView(store, me, now()));
+            if (req.method !== 'POST') return fail(res, 405, 'Method not allowed');
+            const body = ((await readJson(req)) ?? {}) as TripStartBody & TripCloseBody & { id?: string };
+            if (action === 'trip-start') return send(res, 200, await tripStart(store, me, body, now()));
+            if (action === 'trip-update') return send(res, 200, await tripUpdate(store, me, body));
+            return send(res, 200, await tripClose(store, me, body, now(), MAX_PHOTO));
           } catch (e) {
             if (e instanceof WorkError) return fail(res, e.status, e.message);
             throw e;
@@ -240,6 +269,27 @@ export function attendanceHandler(getStore: () => Store, now: () => Date = () =>
       if (action === 'list') {
         const rows = await store.punches({ from: queryParam(req, 'from') || undefined, to: queryParam(req, 'to') || undefined, staffId: queryParam(req, 'staffId') || undefined });
         return send(res, 200, { punches: rows.filter((p) => parts.includes(p.business ?? 'petrol')), openShiftHours: OPEN_SHIFT_HOURS });
+      }
+      if (action === 'trip-list' || action === 'trip-edit' || action === 'trip-delete') {
+        if (!parts.includes('lpg')) return fail(res, 403, 'LPG only');
+        if (action === 'trip-list') {
+          const isDate = (v: string | undefined) => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
+          const from = queryParam(req, 'from');
+          const to = queryParam(req, 'to');
+          return send(res, 200, { trips: await store.trips({ from: isDate(from) ? from : undefined, to: isDate(to) ? to : undefined }) });
+        }
+        if (req.method !== 'POST') return fail(res, 405, 'Method not allowed');
+        if (action === 'trip-delete') {
+          if (access.role !== 'owner') return fail(res, 403, 'Only the owner can delete trips');
+          return (await store.deleteTrip(queryParam(req, 'id') ?? '')) ? send(res, 200, { ok: true }) : fail(res, 404, 'Not found');
+        }
+        try {
+          const editor = access.role === 'manager' ? access.staff.name : 'Owner';
+          return send(res, 200, await tripEdit(store, editor, ((await readJson(req)) ?? {}) as TripEditBody, now()));
+        } catch (e) {
+          if (e instanceof WorkError) return fail(res, e.status, e.message);
+          throw e;
+        }
       }
       if (action === 'duty-list') {
         if (!parts.includes('petrol')) return fail(res, 403, 'Petrol pump only');
