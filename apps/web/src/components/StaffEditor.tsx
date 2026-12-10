@@ -3,10 +3,10 @@ import { KeyRound, Phone, Trash2 } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { hashPin } from '../lib/attendance';
 import { staffList } from '../lib/compute';
-import { BUSINESS_LIST, BUSINESS_META, staffBusinesses, validateStaff } from '../lib/staff';
-import type { Business, Staff } from '../lib/types';
+import { BUSINESS_LIST, BUSINESS_META, LPG_ONLY_ROLES, staffBusinesses, staffRole, validateStaff } from '../lib/staff';
+import type { Business, Staff, StaffRole } from '../lib/types';
 import { cn, uid } from '../lib/util';
-import { Field, Modal, Segmented } from './ui';
+import { Field, Modal } from './ui';
 
 export const blankStaff = (business: Business = 'petrol'): Staff => ({ id: '', name: '', phone: '', active: true, businesses: [business] });
 
@@ -43,10 +43,13 @@ export function StaffModal({ staff, onClose, onSaved, onDelete }: { staff: Staff
   const [busy, setBusy] = useState(false);
   const parts = s.businesses ?? [];
   const pinOk = pin === '' || /^\d{4,6}$/.test(pin);
-  const isManager = s.role === 'manager';
-  // A manager signs in to the ledger with mobile + PIN, so both are required.
-  const managerLoginMissing = isManager && (s.phone.replace(/\D/g, '').length < 10 || (!pin && !s.pinHash));
+  const role = staffRole(s);
+  const isManager = role === 'manager';
+  const lpgOnly = LPG_ONLY_ROLES.includes(role);
+  // Managers, godown keepers and delivery boys sign in with mobile + PIN, so both are required.
+  const managerLoginMissing = role !== 'staff' && (s.phone.replace(/\D/g, '').length < 10 || (!pin && !s.pinHash));
   const toggle = (b: Business) => setS({ ...s, businesses: parts.includes(b) ? parts.filter((x) => x !== b) : [...parts, b] });
+  const setRole = (v: StaffRole) => setS({ ...s, role: v === 'staff' ? undefined : v, businesses: LPG_ONLY_ROLES.includes(v) ? ['lpg'] : s.businesses });
 
   return (
     <Modal
@@ -85,16 +88,21 @@ export function StaffModal({ staff, onClose, onSaved, onDelete }: { staff: Staff
 
         <div>
           <span className="label">{t('role')}</span>
-          <Segmented
-            className="w-full [&>button]:flex-1"
-            value={isManager ? 'manager' : 'staff'}
-            onChange={(v) => setS({ ...s, role: v === 'manager' ? 'manager' : undefined })}
-            options={[
-              { value: 'staff', label: t('roleStaff') },
-              { value: 'manager', label: t('roleManager') },
-            ]}
-          />
-          {isManager && <p className="mt-1 text-xs text-ink-3">{t('managerHint')}</p>}
+          <div className="grid grid-cols-2 gap-1 rounded-xl border border-line bg-sunk p-1 sm:grid-cols-4" role="radiogroup" aria-label={t('role')}>
+            {(['staff', 'manager', 'godown', 'delivery'] as const).map((r) => (
+              <button
+                key={r}
+                type="button"
+                role="radio"
+                aria-checked={role === r}
+                onClick={() => setRole(r)}
+                className={cn('rounded-lg px-2 py-2 text-xs font-bold transition sm:text-sm', role === r ? 'bg-surface text-ink shadow-card' : 'text-ink-2 hover:text-ink')}
+              >
+                {t(r === 'staff' ? 'roleStaff' : r === 'manager' ? 'roleManager' : r === 'godown' ? 'roleGodown' : 'roleDelivery')}
+              </button>
+            ))}
+          </div>
+          <p className="mt-1 text-xs text-ink-3">{isManager ? t('managerHint') : role === 'godown' ? t('godownHint') : role === 'delivery' ? t('deliveryHint') : t('staffRoleHint')}</p>
         </div>
 
         <div>
@@ -108,13 +116,15 @@ export function StaffModal({ staff, onClose, onSaved, onDelete }: { staff: Staff
                   parts.includes(b) ? cn('border-transparent', BUSINESS_META[b].chip) : 'border-line text-ink-3 hover:border-ink-3'
                 )}
               >
-                <input type="checkbox" className="sr-only" checked={parts.includes(b)} onChange={() => toggle(b)} />
+                <input type="checkbox" className="sr-only" checked={parts.includes(b)} disabled={lpgOnly} onChange={() => toggle(b)} />
                 <span className={cn('h-2.5 w-2.5 rounded-full', parts.includes(b) ? BUSINESS_META[b].dot : 'bg-line')} />
                 {t(BUSINESS_META[b].key)}
               </label>
             ))}
           </div>
           {!parts.length && <p className="mt-1 text-xs font-semibold text-bad">{t('partsRequired')}</p>}
+          {lpgOnly && <p className="mt-1 text-xs text-ink-3">{t('lpgOnlyRole')}</p>}
+          {isManager && <p className="mt-1 text-xs text-ink-3">{t('managerPartsHint')}</p>}
         </div>
 
         <div className="rounded-xl border border-line bg-sunk/50 p-3">

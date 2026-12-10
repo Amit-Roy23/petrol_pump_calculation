@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { CalendarDays, Download, KeyRound, Phone, UserPlus, UserRound, Users } from 'lucide-react';
 import { hashPin } from '../lib/attendance';
 import { StaffModal, blankStaff } from '../components/StaffEditor';
+import { DutyRegister } from '../components/DutyRegister';
 import { staffFor } from '../lib/staff';
 import { useStore } from '../lib/store';
 import { computeDay, shiftRecords, staffList, type ShiftRecord } from '../lib/compute';
@@ -28,7 +29,8 @@ function monthBounds(month: string) {
 }
 
 export default function Staff() {
-  const { data, date, update, t, toast } = useStore();
+  const { data, date, update, t, toast, role } = useStore();
+  const owner = role !== 'manager';
   const lang = data.settings.language;
   const [month, setMonth] = useState(date.slice(0, 7));
   const [editing, setEditing] = useState<StaffT | null>(null);
@@ -94,9 +96,11 @@ export default function Staff() {
           <Link to="/team" className="btn-ghost">
             <Fingerprint className="h-4 w-4" /> {t('teamTitle')}
           </Link>
-          <button className="btn-primary" onClick={() => setEditing(blankStaff('petrol'))}>
-            <UserPlus className="h-4 w-4" /> {t('addWorker')}
-          </button>
+          {owner && (
+            <button className="btn-primary" onClick={() => setEditing(blankStaff('petrol'))}>
+              <UserPlus className="h-4 w-4" /> {t('addWorker')}
+            </button>
+          )}
         </div>
       </div>
 
@@ -205,9 +209,11 @@ export default function Staff() {
         )}
       </Card>
 
+      <DutyRegister />
+
       {viewing && (
         <Modal open onClose={() => setViewing(null)} title={`${t('shiftHistory')} · ${viewing.key ? viewing.name : t('unassigned')}`}>
-          {viewing.staff && (
+          {owner && viewing.staff && (
             <button
               className="btn-ghost mb-3 py-2"
               onClick={() => {
@@ -250,7 +256,7 @@ export default function Staff() {
         </Modal>
       )}
 
-      {editing && <StaffModal staff={editing} onClose={() => setEditing(null)} />}
+      {owner && editing && <StaffModal staff={editing} onClose={() => setEditing(null)} />}
     </div>
   );
 }

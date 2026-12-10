@@ -18,7 +18,7 @@ import {
 } from '../src/lib/compute';
 import { sampleData, emptyData } from '../src/lib/seed';
 import { parseAmountExpr, splitAmounts } from '../src/lib/util';
-import { computeLpgDay, createLpgDay, lpgOpeningStock, sampleLpg } from '../src/lib/lpg';
+import { computeLpgDay, createLpgDay, lpgOpeningStock, lpgSettings, sampleLpg } from '../src/lib/lpg';
 import { buildDueMessage, normalizePhone, waLink } from '../src/lib/whatsapp';
 import { fmtMinutes, hashPin as hashPinWeb, toSessions } from '../src/lib/attendance';
 import { staffFor, validateStaff } from '../src/lib/staff';
@@ -386,6 +386,88 @@ describe('LPG – handwritten page 24/10/2018', () => {
     const day = createLpgDay(data, '2018-10-25');
     day.refills.dom142 = { ratePaise: 44200, qty: 1, onlinePaise: 50000, duePaise: 0 };
     expect(computeLpgDay(data, day).hasError).toBe(true);
+  });
+});
+
+describe('LPG – TV in / TV return counts and new cylinders', () => {
+  function lpgData() {
+    const data = sampleData();
+    const s = sampleLpg();
+    data.settings.lpg = s.settings;
+    data.lpgDays = s.days;
+    return data;
+  }
+
+  it('TV in takes its cylinders off full stock; TV return adds them back as empty', () => {
+    const data = lpgData();
+    const day = createLpgDay(data, '2018-10-25');
+    day.connections = [
+      { id: 'a', kind: 'tvin', cylinderId: 'dom142', qty: 5, amountPaise: 0, mode: 'cash', note: '' },
+      { id: 'b', kind: 'new', cylinderId: 'dom142', amountPaise: 450000, mode: 'cash', note: '' }, // old entry, no qty = 1
+    ];
+    day.refunds = [{ id: 'r', cylinderId: 'dom142', qty: 3, amountPaise: 0, note: '' }];
+    data.lpgDays!['2018-10-25'] = day;
+    const c = computeLpgDay(data, day);
+    const dom = c.stock.find((s) => s.cylinder.id === 'dom142')!;
+    expect(dom.openFull).toBe(732);
+    expect(dom.tvIn).toBe(5);
+    expect(dom.newConnections).toBe(1);
+    expect(dom.closeFull).toBe(732 - 5 - 1);
+    expect(dom.closeEmpty).toBe(449 + 3);
+    expect(c.tvInCount).toBe(5);
+    expect(c.newConnectionCount).toBe(1);
+    expect(c.tvOutCount).toBe(3);
+    // Godown entries carry no money until the office prices them.
+    expect(c.C).toBe(450000);
+    expect(c.R).toBe(0);
+    expect(lpgOpeningStock(data, '2018-10-26').dom142).toEqual({ full: 726, empty: 452, defective: 4 });
+  });
+
+  it('adds FTL 5 kg and Zip lite 10 kg to saved settings without touching rates or stock', () => {
+    const data = lpgData();
+    const old = structuredClone(data.settings.lpg!);
+    delete old.version;
+    old.cylinders = old.cylinders.filter((c) => c.id !== 'zip10').map((c) => (c.id === 'ftl5' ? { ...c, active: false, name: '5 kg FTL' } : c));
+    data.settings.lpg = old;
+    const st = lpgSettings(data);
+    expect(st.version).toBe(2);
+    expect(st.cylinders.find((c) => c.id === 'ftl5')).toMatchObject({ active: true, name: 'FTL 5 kg' });
+    expect(st.cylinders.find((c) => c.id === 'zip10')).toMatchObject({ active: true, name: 'Zip lite 10 kg', refillRatePaise: 0 });
+    expect(st.cylinders[0].openingFull).toBe(1050);
+    // A new day has refill rows for both.
+    expect(Object.keys(createLpgDay(data, '2018-10-26').refills)).toEqual(expect.arrayContaining(['ftl5', 'zip10']));
+    // Once saved as version 2, switching one off sticks.
+    const v2 = structuredClone(st);
+    v2.cylinders.find((c) => c.id === 'zip10')!.active = false;
+    data.settings.lpg = v2;
+    expect(lpgSettings(data).cylinders.find((c) => c.id === 'zip10')!.active).toBe(false);
+  });
+
+  it('godown keepers and delivery boys are LPG staff only', () => {
+    const data = sampleData();
+    data.settings.staff!.push({ id: 'g', name: 'Gopal', phone: '', active: true, role: 'godown', businesses: ['petrol'] });
+    data.settings.staff!.push({ id: 'd', name: 'Dilip', phone: '', active: true, role: 'delivery' });
+    expect(staffFor(data, 'lpg').map((s) => s.name)).toEqual(expect.arrayContaining(['Gopal', 'Dilip']));
+    expect(staffFor(data, 'petrol').map((s) => s.name)).not.toContain('Gopal');
+  });
+});
+
+describe('day balance: shift cash, bank and other cost', () => {
+  it('total balance = cash in hand − bank deposit (counted cash when counted)', () => {
+    const data = sampleData();
+    const day = data.days[Object.keys(data.days).sort().pop()!];
+    day.closing.denominations = {};
+    day.closing.bank = [{ id: 'b1', label: 'SBI', amountPaise: 1000000 }];
+    let c = computeDay(data, day);
+    expect(c.bankPaise).toBe(1000000);
+    expect(c.totalBalancePaise).toBe(c.expectedCashPaise - 1000000);
+    day.closing.denominations = { '500': 40 };
+    c = computeDay(data, day);
+    expect(c.totalBalancePaise).toBe(2000000 - 1000000);
+    // Other cost paid from the office cash lowers the expected cash.
+    const before = c.expectedCashPaise;
+    day.closing.expenses = [...day.closing.expenses, { id: 'x', label: 'Tea', amountPaise: 5000 }];
+    expect(computeDay(data, day).expectedCashPaise).toBe(before - 5000);
   });
 });
 

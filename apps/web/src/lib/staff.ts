@@ -1,4 +1,4 @@
-import type { AppData, Business, Staff } from './types';
+import type { AppData, Business, Staff, StaffRole } from './types';
 import { staffList } from './compute';
 import type { TKey } from './i18n';
 
@@ -11,8 +11,22 @@ export const BUSINESS_META: Record<Business, { key: TKey; chip: string; dot: str
   wine: { key: 'bizWine', chip: 'bg-premium-soft text-premium', dot: 'bg-premium' },
 };
 
-/** Parts a staff member works in (older records = petrol only). */
+/** Roles that belong to the LPG agency only. */
+export const LPG_ONLY_ROLES: StaffRole[] = ['godown', 'delivery'];
+
+export const staffRole = (s: Pick<Staff, 'role'>): StaffRole => (s.role && ['staff', 'manager', 'godown', 'delivery'].includes(s.role) ? s.role : 'staff');
+
+/** Label key and colour for each role (staff has no badge). */
+export const ROLE_META: Record<StaffRole, { key: TKey; chip: string }> = {
+  staff: { key: 'roleStaff', chip: 'bg-sunk text-ink-2' },
+  manager: { key: 'roleManager', chip: 'bg-brand-soft text-brand' },
+  godown: { key: 'roleGodown', chip: 'bg-cng-soft text-cng' },
+  delivery: { key: 'roleDelivery', chip: 'bg-cng-soft text-cng' },
+};
+
+/** Parts a staff member works in (older records = petrol only). Godown keepers and delivery boys are LPG only. */
 export function staffBusinesses(s: Staff): Business[] {
+  if (LPG_ONLY_ROLES.includes(staffRole(s))) return ['lpg'];
   const b = (s.businesses ?? []).filter((x) => BUSINESS_LIST.includes(x));
   return b.length ? b : ['petrol'];
 }

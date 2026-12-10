@@ -11,7 +11,8 @@ export function defaultLpgSettings(): LpgSettings {
       { id: 'dom142', name: 'Domestic 14.2 kg', nameBn: 'ঘরোয়া ১৪.২ কেজি', refillRatePaise: 90500, active: true, openingFull: 0, openingEmpty: 0, openingDefective: 0 },
       { id: 'dom5', name: 'Domestic 5 kg', nameBn: 'ঘরোয়া ৫ কেজি', refillRatePaise: 33900, active: true, openingFull: 0, openingEmpty: 0, openingDefective: 0 },
       { id: 'com19', name: 'Commercial 19 kg', nameBn: 'বাণিজ্যিক ১৯ কেজি', refillRatePaise: 178000, active: true, openingFull: 0, openingEmpty: 0, openingDefective: 0 },
-      { id: 'ftl5', name: '5 kg FTL', nameBn: '৫ কেজি FTL', refillRatePaise: 55000, active: false, openingFull: 0, openingEmpty: 0, openingDefective: 0 },
+      { id: 'ftl5', name: 'FTL 5 kg', nameBn: 'এফটিএল ৫ কেজি', refillRatePaise: 55000, active: true, openingFull: 0, openingEmpty: 0, openingDefective: 0 },
+      { id: 'zip10', name: 'Zip lite 10 kg', nameBn: 'জিপ লাইট ১০ কেজি', refillRatePaise: 0, active: true, openingFull: 0, openingEmpty: 0, openingDefective: 0 },
     ],
     items: [
       { id: 'oven', name: 'Oven', nameBn: 'ওভেন', ratePaise: 250000, active: true },
@@ -19,12 +20,36 @@ export function defaultLpgSettings(): LpgSettings {
       { id: 'dpr', name: 'DPR (regulator)', nameBn: 'ডিপিআর (রেগুলেটর)', ratePaise: 25000, active: true },
       { id: 'others', name: 'Others', nameBn: 'অন্যান্য', ratePaise: 0, active: true },
     ],
+    version: LPG_SETTINGS_VERSION,
   };
 }
 
-export function lpgSettings(data: AppData): LpgSettings {
-  return data.settings.lpg ?? defaultLpgSettings();
+export const LPG_SETTINGS_VERSION = 2;
+
+/**
+ * Bring saved LPG settings up to date without touching the owner's rates or
+ * opening stock. v2: FTL 5 kg switched on and Zip lite 10 kg added.
+ */
+export function migrateLpgSettings(s: LpgSettings): LpgSettings {
+  if ((s.version ?? 1) >= LPG_SETTINGS_VERSION) return s;
+  const next: LpgSettings = { ...s, cylinders: s.cylinders.map((c) => ({ ...c })), version: LPG_SETTINGS_VERSION };
+  const defs = defaultLpgSettings().cylinders;
+  const ftl = next.cylinders.find((c) => c.id === 'ftl5');
+  if (ftl) {
+    ftl.active = true;
+    if (ftl.name === '5 kg FTL') ftl.name = 'FTL 5 kg';
+    if (ftl.nameBn === '৫ কেজি FTL') ftl.nameBn = 'এফটিএল ৫ কেজি';
+  } else next.cylinders.push({ ...defs.find((c) => c.id === 'ftl5')! });
+  if (!next.cylinders.some((c) => c.id === 'zip10')) next.cylinders.push({ ...defs.find((c) => c.id === 'zip10')! });
+  return next;
 }
+
+export function lpgSettings(data: AppData): LpgSettings {
+  return data.settings.lpg ? migrateLpgSettings(data.settings.lpg) : defaultLpgSettings();
+}
+
+/** Cylinders on a connection / refund entry (old entries have none = 1). */
+export const entryQty = (x: { qty?: number }) => (typeof x.qty === 'number' && x.qty >= 0 ? Math.floor(x.qty) : 1);
 
 export function lpgDays(data: AppData): Record<string, LpgDay> {
   return data.lpgDays ?? {};
@@ -82,6 +107,9 @@ export interface LpgStockCalc {
   move: LpgStockMove;
   refilled: number;
   newConnections: number;
+  /** Full cylinders given out on TV in. */
+  tvIn: number;
+  /** Cylinders taken back on TV return / TV out. */
   returned: number;
   closeFull: number;
   closeEmpty: number;
@@ -110,6 +138,8 @@ export interface LpgDayCalc {
   connectionDue: number;
   newConnectionCount: number;
   tvInCount: number;
+  /** Cylinders taken back on TV return / TV out. */
+  tvOutCount: number;
   /** TV return refunds paid out. */
   R: number;
   /** (D) cost. */
@@ -146,21 +176,27 @@ function stockLedger(data: AppData): Map<string, Record<string, { full: number; 
 
 function dayCylinderFlows(day: LpgDay, cylId: string) {
   const refilled = day.refills[cylId]?.qty ?? 0;
-  const newConnections = day.connections.filter((x) => x.kind === 'new' && x.cylinderId === cylId).length;
-  const returned = day.refunds.filter((x) => x.cylinderId === cylId).length;
-  return { refilled, newConnections, returned, move: day.stock[cylId] ?? blankMove() };
+  let newConnections = 0;
+  let tvIn = 0;
+  for (const x of day.connections) {
+    if (x.cylinderId !== cylId) continue;
+    if (x.kind === 'tvin') tvIn += entryQty(x);
+    else newConnections += entryQty(x);
+  }
+  const returned = day.refunds.filter((x) => x.cylinderId === cylId).reduce((a, x) => a + entryQty(x), 0);
+  return { refilled, newConnections, tvIn, returned, move: day.stock[cylId] ?? blankMove() };
 }
 
 /**
  * Stock logic per cylinder type:
- *  Full      = opening + received − refills − new connections − defective found
- *  Empty     = opening + refills (empty comes back) + TV returns − empties sent
+ *  Full      = opening + received − refills − new connections − TV in − defective found
+ *  Empty     = opening + refills (empty comes back) + TV returns / TV out − empties sent
  *  Defective = opening + found − returned to plant
  */
 function applyStock(day: LpgDay, cylId: string, open: { full: number; empty: number; defective: number }) {
-  const { refilled, newConnections, returned, move } = dayCylinderFlows(day, cylId);
+  const { refilled, newConnections, tvIn, returned, move } = dayCylinderFlows(day, cylId);
   return {
-    full: open.full + move.received - refilled - newConnections - move.defectiveFound,
+    full: open.full + move.received - refilled - newConnections - tvIn - move.defectiveFound,
     empty: open.empty + refilled + returned - move.emptySent,
     defective: open.defective + move.defectiveFound - move.defectiveSent,
   };
@@ -204,7 +240,7 @@ export function computeLpgDay(data: AppData, day: LpgDay): LpgDayCalc {
 
   const opening = lpgOpeningStock(data, day.date);
   const stock: LpgStockCalc[] = st.cylinders
-    .filter((cy) => cy.active || day.refills[cy.id]?.qty || day.stock[cy.id])
+    .filter((cy) => cy.active || day.refills[cy.id]?.qty || day.stock[cy.id] || day.connections.some((x) => x.cylinderId === cy.id) || day.refunds.some((x) => x.cylinderId === cy.id))
     .map((cy) => {
       const open = opening[cy.id] ?? { full: 0, empty: 0, defective: 0 };
       const flows = dayCylinderFlows(day, cy.id);
@@ -238,8 +274,9 @@ export function computeLpgDay(data: AppData, day: LpgDay): LpgDayCalc {
     c,
     f,
     connectionDue,
-    newConnectionCount: day.connections.filter((x) => x.kind === 'new').length,
-    tvInCount: day.connections.filter((x) => x.kind === 'tvin').length,
+    newConnectionCount: day.connections.filter((x) => x.kind === 'new').reduce((a, x) => a + entryQty(x), 0),
+    tvInCount: day.connections.filter((x) => x.kind === 'tvin').reduce((a, x) => a + entryQty(x), 0),
+    tvOutCount: day.refunds.reduce((a, x) => a + entryQty(x), 0),
     R,
     D,
     finalPaise,

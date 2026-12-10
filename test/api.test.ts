@@ -161,7 +161,7 @@ describe('staff attendance', () => {
   it('staff log in with mobile + PIN; wrong PIN, inactive or no-PIN staff are refused', async () => {
     const ok = await staffLogin();
     expect(ok.status).toBe(200);
-    expect(ok.body.staff).toEqual({ id: 'st1', name: 'Ramesh', businesses: ['petrol'] });
+    expect(ok.body.staff).toEqual({ id: 'st1', name: 'Ramesh', businesses: ['petrol'], role: 'staff' });
     expect((await staffLogin('9876543210', '0000')).status).toBe(401);
     expect((await staffLogin('9000000000', '1111')).status).toBe(401);
     expect((await staffLogin('9111111111', '1234')).status).toBe(401);

@@ -3,6 +3,7 @@ import type { AppData, Business, DayRecord, LpgDay, WineDay } from './types';
 import { createLpgDay } from './lpg';
 import { createWineDay } from './wine';
 import { createDay } from './compute';
+import { staffBusinesses } from './staff';
 import { emptyData } from './seed';
 import { todayISO } from './util';
 import { dict, type TKey } from './i18n';
@@ -120,6 +121,8 @@ interface Ctx {
   role: Role;
   /** The manager's name, or '' for the owner. */
   userName: string;
+  /** Businesses this login may see: all for the owner, the manager's own parts for a manager. */
+  allowedBusinesses: Business[];
   syncNow: () => void;
 }
 
@@ -355,7 +358,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const who = useMemo(() => tokenRole(tokenStore.get()), [tokenRev, cloud.needLogin]);
   const role: Role = cloud.mode === 'cloud' ? who.role : 'owner';
-  const userName = role === 'manager' ? data.settings.staff?.find((s) => s.id === who.staffId)?.name ?? '' : '';
+  const managerRec = role === 'manager' ? data.settings.staff?.find((s) => s.id === who.staffId) : undefined;
+  const userName = managerRec?.name ?? '';
+  const allowedKey = role === 'manager' && managerRec ? staffBusinesses(managerRec).join(',') : 'petrol,lpg,wine';
+  const allowedBusinesses = useMemo(() => allowedKey.split(',') as Business[], [allowedKey]);
 
   const logout = useCallback(() => {
     tokenStore.set(null);
@@ -443,14 +449,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [update]
   );
 
-  const [business, setBusinessState] = useState<Business>(() => {
+  const [chosenBusiness, setBusinessState] = useState<Business>(() => {
     const saved = readRaw(BUSINESS_KEY);
     return saved === 'lpg' || saved === 'wine' ? saved : 'petrol';
   });
-  const setBusiness = useCallback((b: Business) => {
-    setBusinessState(b);
-    writeLS(BUSINESS_KEY, b);
-  }, []);
+  // A manager only ever looks at the parts they work in.
+  const business: Business = allowedBusinesses.includes(chosenBusiness) ? chosenBusiness : allowedBusinesses[0];
+  const setBusiness = useCallback(
+    (b: Business) => {
+      if (!allowedBusinesses.includes(b)) return;
+      setBusinessState(b);
+      writeLS(BUSINESS_KEY, b);
+    },
+    [allowedBusinesses]
+  );
 
   const lang = data.settings.language;
   const t = useCallback((k: TKey) => dict[lang][k] ?? dict.en[k] ?? k, [lang]);
@@ -490,6 +502,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     logout,
     role,
     userName,
+    allowedBusinesses,
     syncNow: () => void refresh(),
   };
   return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>;

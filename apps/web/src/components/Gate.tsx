@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BriefcaseBusiness, CloudOff, CloudUpload, Cloud, HardDrive, KeyRound, Loader2, ServerCrash, ShieldCheck, TriangleAlert, UserRound } from 'lucide-react';
+import { BriefcaseBusiness, CloudOff, CloudUpload, Cloud, HardDrive, KeyRound, Loader2, ServerCrash, ShieldCheck, TriangleAlert, Truck, UserRound, Warehouse } from 'lucide-react';
 import { StaffLogin } from '../pages/Punch';
 import { useStore, type SyncStatus } from '../lib/store';
 import { ApiError } from '../lib/api';
@@ -46,7 +46,7 @@ export function SetupNeeded({ missing }: { missing: string[] }) {
 
 export function Login() {
   const { t, login, data } = useStore();
-  const [tab, setTab] = useState<'admin' | 'manager' | 'staff'>('admin');
+  const [tab, setTab] = useState<'admin' | 'manager' | 'staff' | 'godown' | 'delivery'>('admin');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -71,12 +71,14 @@ export function Login() {
           <h1 className="mt-5 font-display text-2xl font-extrabold tracking-tight">{data.settings.stationName || t('loginTitle')}</h1>
           <p className="mt-1 text-sm text-ink-3">{data.settings.language === 'bn' ? 'দৈনিক মিটার ও কালেকশন খাতা' : 'Daily meter & collection ledger'}</p>
           {/* Who is logging in */}
-          <div className="mt-5 grid grid-cols-3 gap-1 rounded-xl border border-line bg-sunk p-1" role="tablist">
+          <div className="mt-5 grid grid-cols-5 gap-1 rounded-xl border border-line bg-sunk p-1" role="tablist">
             {(
               [
                 ['admin', t('adminTab'), ShieldCheck],
                 ['manager', t('roleManager'), BriefcaseBusiness],
                 ['staff', t('staffTab'), UserRound],
+                ['godown', t('roleGodownShort'), Warehouse],
+                ['delivery', t('roleDeliveryShort'), Truck],
               ] as const
             ).map(([k, label, Icon]) => (
               <button
@@ -84,13 +86,13 @@ export function Login() {
                 role="tab"
                 aria-selected={tab === k}
                 onClick={() => setTab(k)}
-                className={cn('flex items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-bold transition', tab === k ? 'bg-surface text-ink shadow-card' : 'text-ink-2 hover:text-ink')}
+                className={cn('flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1.5 text-[10.5px] font-bold leading-tight transition', tab === k ? 'bg-surface text-ink shadow-card' : 'text-ink-2 hover:text-ink')}
               >
-                <Icon className="h-4 w-4" /> {label}
+                <Icon className="h-4 w-4 shrink-0" /> <span className="max-w-full truncate">{label}</span>
               </button>
             ))}
           </div>
-          <p className="mt-3 text-xs text-ink-3">{tab === 'admin' ? t('adminLoginHint') : tab === 'manager' ? t('managerHint') : t('staffLoginHint')}</p>
+          <p className="mt-3 text-xs text-ink-3">{tab === 'admin' ? t('adminLoginHint') : tab === 'manager' ? t('managerHint') : tab === 'godown' ? t('godownTabHint') : tab === 'delivery' ? t('deliveryTabHint') : t('staffLoginHint')}</p>
         </div>
         <div className="bg-surface px-6 pb-6 pt-4 sm:px-8 sm:pb-8">
           {tab === 'admin' ? (
@@ -121,6 +123,8 @@ export function Login() {
             </form>
           ) : tab === 'manager' ? (
             <StaffLogin key="manager" bare manager onDone={() => (window.location.hash = '#/')} />
+          ) : tab === 'godown' || tab === 'delivery' ? (
+            <StaffLogin key={tab} bare as={tab} onDone={() => (window.location.hash = '#/punch')} />
           ) : (
             <StaffLogin key="staff" bare onDone={() => (window.location.hash = '#/punch')} />
           )}

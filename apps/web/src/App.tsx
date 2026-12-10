@@ -54,20 +54,21 @@ const businessOfPath = (p: string): Business => (p.startsWith('/lpg') ? 'lpg' : 
 
 /** Petrol ⇄ LPG switch. Each business has its own pages; Settings is shared. */
 function BusinessToggle({ className, compact }: { className?: string; compact?: boolean }) {
-  const { business, setBusiness, t } = useStore();
+  const { business, setBusiness, allowedBusinesses, t } = useStore();
   const navigate = useNavigate();
   const pick = (b: Business) => {
     if (b === business) return;
     setBusiness(b);
     navigate(HOME[b]);
   };
-  const opts: { b: Business; label: string; Icon: typeof Fuel; on: string }[] = [
+  const all: { b: Business; label: string; Icon: typeof Fuel; on: string }[] = [
     { b: 'petrol', label: t('bizPetrol'), Icon: Fuel, on: 'bg-brand text-brand-ink' },
     { b: 'lpg', label: t('bizLpg'), Icon: Flame, on: 'bg-cng text-white' },
     { b: 'wine', label: t('bizWine'), Icon: Wine, on: 'bg-premium text-white' },
   ];
+  const opts = all.filter((o) => allowedBusinesses.includes(o.b));
   return (
-    <div role="radiogroup" aria-label="Business" className={cn('grid grid-cols-3 rounded-xl border border-line bg-sunk p-1', className)}>
+    <div role="radiogroup" aria-label="Business" className={cn('grid rounded-xl border border-line bg-sunk p-1', className)} style={{ gridTemplateColumns: `repeat(${opts.length}, minmax(0, 1fr))` }}>
       {opts.map(({ b, label, Icon, on }) => (
         <button
           key={b}
@@ -90,13 +91,19 @@ function BusinessToggle({ className, compact }: { className?: string; compact?: 
 
 /** Keep the switch in step with the page being viewed (e.g. a link straight to /lpg). */
 function useBusinessFromRoute() {
-  const { business, setBusiness } = useStore();
+  const { business, setBusiness, allowedBusinesses } = useStore();
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   useEffect(() => {
-    if (pathname === '/settings' || pathname === '/team') return;
+    if (pathname === '/settings' || pathname === '/team' || pathname === '/punch') return;
     const b = businessOfPath(pathname);
+    // A manager of one part never lands on another part's pages.
+    if (!allowedBusinesses.includes(b)) {
+      navigate(HOME[allowedBusinesses[0]], { replace: true });
+      return;
+    }
     if (b !== business) setBusiness(b);
-  }, [pathname, business, setBusiness]);
+  }, [pathname, business, setBusiness, allowedBusinesses, navigate]);
 }
 
 function useThemeSync() {
@@ -168,8 +175,8 @@ function Shell() {
   const { data, t, cloud, business, role, userName, logout } = useStore();
   const { pathname } = useLocation();
   const manager = role === 'manager';
-  // Settings and the team (PINs, roles) are the owner's alone.
-  const ownerLinks = manager ? [] : [{ to: '/team', key: 'teamTitle' as TKey, icon: Fingerprint }, { to: '/settings', key: 'navSettings' as TKey, icon: SettingsIcon }];
+  // Settings are the owner's alone; a manager sees the team (read only).
+  const ownerLinks = [{ to: '/team', key: 'teamTitle' as TKey, icon: Fingerprint }, ...(manager ? [] : [{ to: '/settings', key: 'navSettings' as TKey, icon: SettingsIcon }])];
   const managerChip = manager && (
     <button className="chip border border-line bg-surface px-2.5 py-1 text-ink-2 hover:text-bad" onClick={() => confirm(t('signOut') + '?') && logout()} title={t('signOut')}>
       <BriefcaseBusiness className="h-3.5 w-3.5" /> <span className="max-w-[96px] truncate">{userName || t('roleManager')}</span> <LogOut className="h-3.5 w-3.5" />
@@ -245,13 +252,13 @@ function Shell() {
           <BusinessToggle compact className="shrink-0" />
           <div className="flex items-center gap-1">
           <SyncBadge compact />
+          <NavLink to="/team" className={({ isActive }) => cn('btn-quiet px-2', isActive && 'bg-sunk text-ink')} aria-label={t('teamTitle')} title={t('teamTitle')}>
+            <Fingerprint className="h-5 w-5" />
+          </NavLink>
           {manager ? (
             managerChip
           ) : (
             <>
-              <NavLink to="/team" className={({ isActive }) => cn('btn-quiet px-2', isActive && 'bg-sunk text-ink')} aria-label={t('teamTitle')} title={t('teamTitle')}>
-                <Fingerprint className="h-5 w-5" />
-              </NavLink>
               <NavLink to="/settings" className={({ isActive }) => cn('btn-quiet', isActive && 'bg-sunk text-ink')} aria-label={t('navSettings')}>
                 <SettingsIcon className="h-5 w-5" />
               </NavLink>
@@ -274,7 +281,7 @@ function Shell() {
             <Route path="/wine/sell" element={<WineSell />} />
             <Route path="/wine/stock" element={<WineStock />} />
             <Route path="/wine/reports" element={<WineReports />} />
-            <Route path="/team" element={manager ? <Dashboard /> : <Team />} />
+            <Route path="/team" element={<Team />} />
             <Route path="/settings" element={manager ? <Dashboard /> : <SettingsPage />} />
             <Route path="*" element={<Dashboard />} />
           </Routes>

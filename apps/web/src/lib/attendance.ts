@@ -1,5 +1,5 @@
 import { tokenStore } from './api';
-import type { DayRecord, Machine, PaymentMethod, Product, ShiftSheet, ShiftTemplate } from './types';
+import type { DayRecord, LpgStockMove, Machine, PaymentMethod, Product, ShiftSheet, ShiftTemplate } from './types';
 import type { RoundingMode } from '@petrolpump/shared';
 
 /** One punch as returned by the server (photo loaded separately). */
@@ -27,8 +27,10 @@ export interface Geofence {
   radiusM: number;
 }
 
+export type StaffLoginRole = 'staff' | 'manager' | 'godown' | 'delivery';
+
 export interface StaffStatus {
-  staff: { id: string; name: string; businesses: ('petrol' | 'lpg' | 'wine')[] };
+  staff: { id: string; name: string; businesses: ('petrol' | 'lpg' | 'wine')[]; role?: StaffLoginRole };
   businessNames: Record<string, string>;
   stationName: string;
   last: Punch | null;
@@ -68,6 +70,75 @@ export interface PetrolSaveResult {
   customers: { id: string; name: string }[];
   /** Typed name matched an existing customer: sent id → real id. */
   aliases: Record<string, string>;
+}
+
+/** Stock counts of one cylinder type. */
+export interface CylCount {
+  full: number;
+  empty: number;
+  defective: number;
+}
+
+/** A TV-in / new-connection or TV-out entry as the godown keeper sees it (no money). */
+export interface GodownEntry {
+  id: string;
+  kind?: 'new' | 'tvin';
+  cylinderId: string;
+  qty: number;
+  note: string;
+  /** Godown keeper who entered it ('' = the office). */
+  byName: string;
+  /** Entered by this keeper (they may change it until it is priced). */
+  mine: boolean;
+  /** The office has put an amount on it. */
+  priced: boolean;
+}
+
+/** What the server sends the LPG godown keeper: cylinder stock only. */
+export interface GodownWork {
+  me: { id: string; name: string };
+  date: string;
+  serverTime: string;
+  businessName: string;
+  cylinders: { id: string; name: string; nameBn: string }[];
+  opening: Record<string, CylCount>;
+  day: {
+    date: string;
+    locked: boolean;
+    stock: Record<string, LpgStockMove>;
+    refills: Record<string, { qty: number }>;
+    connections: GodownEntry[];
+    refunds: GodownEntry[];
+    godownAt: string | null;
+  } | null;
+}
+
+export interface GodownSave {
+  date: string;
+  stock: Record<string, LpgStockMove>;
+  connections: { id: string; kind: 'new' | 'tvin'; cylinderId: string; qty: number; note: string }[];
+  refunds: { id: string; cylinderId: string; qty: number; note: string }[];
+}
+
+/** A cleaning job at the petrol pump (see api/_lib/duties.ts). */
+export interface DutyTask {
+  id: string;
+  name: string;
+  nameBn: string;
+}
+
+export interface DutyRecord {
+  id: string;
+  staffId: string;
+  staffName: string;
+  business: string;
+  taskId: string;
+  taskName: string;
+  taskNameBn: string;
+  startedAt: string;
+  beforePhotoId: string;
+  finishedAt: string | null;
+  afterPhotoId: string | null;
 }
 
 export class AttendanceError extends Error {
@@ -122,7 +193,8 @@ async function call<T>(action: string, opts: { token?: string | null; method?: s
 }
 
 export const attendanceApi = {
-  staffLogin: (phone: string, pin: string) => call<{ token: string; staff: { id: string; name: string; businesses: string[] } }>('staff-login', { method: 'POST', body: { phone, pin } }),
+  staffLogin: (phone: string, pin: string, as?: 'godown' | 'delivery') =>
+    call<{ token: string; staff: { id: string; name: string; businesses: string[]; role?: StaffLoginRole } }>('staff-login', { method: 'POST', body: { phone, pin, ...(as ? { as } : {}) } }),
   managerLogin: (phone: string, pin: string) => call<{ token: string; role: 'manager'; staff: { id: string; name: string } }>('staff-login', { method: 'POST', body: { phone, pin, as: 'manager' } }),
   status: (token: string) => call<StaffStatus>('status', { token }),
   punch: (token: string, body: { type: 'in' | 'out'; photo: string; lat: number; lng: number; accuracy: number; business: 'petrol' | 'lpg' | 'wine' }) =>
@@ -130,7 +202,13 @@ export const attendanceApi = {
   petrol: (token: string, date: string) => call<PetrolWork>('petrol', { token, query: { date } }),
   petrolSave: (token: string, body: { date: string; machineId: string; shift: Partial<ShiftSheet>; newCustomers?: { id: string; name: string }[]; submit?: boolean }) =>
     call<PetrolSaveResult>('petrol-save', { token, method: 'POST', body }),
+  lpg: (token: string, date: string) => call<GodownWork>('lpg', { token, query: { date } }),
+  lpgSave: (token: string, body: GodownSave) => call<{ ok: true; day: GodownWork['day'] }>('lpg-save', { token, method: 'POST', body }),
+  duties: (token: string) => call<{ tasks: DutyTask[]; duties: DutyRecord[]; serverTime: string }>('duties', { token }),
+  dutyStart: (token: string, taskId: string, photo: string) => call<{ ok: true; duty: DutyRecord }>('duty-start', { token, method: 'POST', body: { taskId, photo } }),
+  dutyFinish: (token: string, id: string, photo: string) => call<{ ok: true; duty: DutyRecord }>('duty-finish', { token, method: 'POST', body: { id, photo } }),
   // Owner
+  dutyList: (from: string, to: string) => call<{ duties: DutyRecord[]; tasks: DutyTask[] }>('duty-list', { token: tokenStore.get(), query: { from, to } }),
   list: (from: string, to: string) => call<{ punches: Punch[]; openShiftHours: number }>('list', { token: tokenStore.get(), query: { from, to } }),
   photo: (id: string) => call<{ data: string }>('photo', { token: tokenStore.get(), query: { id } }),
   remove: (id: string) => call<{ ok: true }>('delete', { token: tokenStore.get(), method: 'POST', query: { id } }),

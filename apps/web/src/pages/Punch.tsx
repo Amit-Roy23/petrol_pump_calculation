@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, CheckCircle2, Clock, Fingerprint, Gauge, KeyRound, Loader2, LogIn, LogOut, MapPin, RefreshCw, TriangleAlert, UserRound } from 'lucide-react';
+import { Camera, CheckCircle2, Clock, Fingerprint, Gauge, KeyRound, Loader2, LogIn, LogOut, MapPin, RefreshCw, Sparkles, TriangleAlert, UserRound, Warehouse } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { AttendanceError, attendanceApi, distanceM, fmtDistance, fmtMinutes, staffSession, type Punch, type StaffStatus } from '../lib/attendance';
+import { AttendanceError, attendanceApi, distanceM, fmtDistance, fmtMinutes, staffSession, type Punch, type StaffLoginRole, type StaffStatus } from '../lib/attendance';
 import { cn } from '../lib/util';
 import { BrandMark } from '../components/BrandMark';
 import { StaffPetrol } from './StaffPetrol';
+import { StaffDuties } from './StaffDuties';
+import { GodownStock } from './GodownStock';
 
 /* ------------------------------------------------------------------ */
 /* Staff punch page – opened at …/#/punch on the staff member's phone. */
@@ -29,16 +31,22 @@ export default function Punch() {
   return <StaffApp token={session.token} name={session.name} onLogout={logout} />;
 }
 
-type Tab = 'punch' | 'shift';
+type Tab = 'punch' | 'shift' | 'duties' | 'stock';
 const TAB_KEY = 'fuel-ledger:staff-tab';
 
-/** The staff member's app: punch in / out, and (petrol staff) their shift on the meter sheet. */
+/**
+ * The staff member's app. Everyone punches in / out; on top of that:
+ *  petrol staff – their shift on the meter sheet and the cleaning jobs,
+ *  LPG godown keeper – the cylinder stock (TV in / TV out),
+ *  LPG delivery boy – punch only.
+ */
 function StaffApp({ token, name, onLogout }: { token: string; name: string; onLogout: () => void }) {
   const { t } = useStore();
-  const [parts, setParts] = useState<string[] | null>(null);
+  const [me, setMe] = useState<{ parts: string[]; role: StaffLoginRole } | null>(null);
   const [tab, setTabState] = useState<Tab>(() => {
     try {
-      return localStorage.getItem(TAB_KEY) === 'shift' ? 'shift' : 'punch';
+      const v = localStorage.getItem(TAB_KEY);
+      return v === 'shift' || v === 'duties' || v === 'stock' ? v : 'punch';
     } catch {
       return 'punch';
     }
@@ -56,19 +64,21 @@ function StaffApp({ token, name, onLogout }: { token: string; name: string; onLo
   useEffect(() => {
     attendanceApi
       .status(token)
-      .then((s) => setParts(s.staff.businesses?.length ? s.staff.businesses : ['petrol']))
+      .then((s) => setMe({ parts: s.staff.businesses?.length ? s.staff.businesses : ['petrol'], role: s.staff.role ?? 'staff' }))
       .catch((e) => {
         if (e instanceof AttendanceError && e.status === 401) onLogout();
       });
   }, [token, onLogout]);
 
-  // Petrol staff get the "My shift" tab (shown while we don't know yet, to avoid a jump).
-  const petrol = parts === null || parts.includes('petrol');
-  const current: Tab = petrol ? tab : 'punch';
+  const tabs: [Tab, typeof Fingerprint, string][] = [['punch', Fingerprint, t('tabPunch')]];
+  if (me?.role === 'godown') tabs.push(['stock', Warehouse, t('tabStock')]);
+  else if (me && me.role !== 'delivery' && me.parts.includes('petrol')) tabs.push(['shift', Gauge, t('myShiftTab')], ['duties', Sparkles, t('tabDuties')]);
+  const current: Tab = tabs.some(([k]) => k === tab) ? tab : 'punch';
+  const subtitle = current === 'shift' ? t('myShiftTab') : current === 'duties' ? t('dutiesTitle') : t('stockTitle');
 
   return (
     <div className="paper flex min-h-screen justify-center px-4 pb-28 pt-6 sm:pt-10">
-      <div className={cn('w-full', current === 'shift' ? 'max-w-2xl lg:max-w-7xl' : 'max-w-md')}>
+      <div className={cn('w-full', current === 'shift' ? 'max-w-2xl lg:max-w-7xl' : current === 'punch' ? 'max-w-md' : 'max-w-2xl')}>
         {current === 'punch' ? (
           <PunchScreen token={token} onLogout={onLogout} />
         ) : (
@@ -78,27 +88,24 @@ function StaffApp({ token, name, onLogout }: { token: string; name: string; onLo
                 <BrandMark className="h-10 w-10 shrink-0" />
                 <div className="min-w-0">
                   <div className="truncate font-display text-lg font-extrabold leading-tight">{name}</div>
-                  <div className="truncate text-xs text-ink-3">{t('myShiftTab')}</div>
+                  <div className="truncate text-xs text-ink-3">{subtitle}</div>
                 </div>
               </div>
               <button className="btn-quiet shrink-0 px-2 text-xs" onClick={onLogout}>
                 <LogOut className="h-4 w-4" /> {t('signOut')}
               </button>
             </div>
-            <StaffPetrol token={token} onLogout={onLogout} />
+            {current === 'shift' && <StaffPetrol token={token} onLogout={onLogout} />}
+            {current === 'duties' && <StaffDuties token={token} name={name} onLogout={onLogout} />}
+            {current === 'stock' && <GodownStock token={token} onLogout={onLogout} />}
           </div>
         )}
       </div>
 
-      {petrol && (
+      {tabs.length > 1 && (
         <nav className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
-          <div className="mx-auto grid max-w-md grid-cols-2">
-            {(
-              [
-                ['punch', Fingerprint, t('tabPunch')],
-                ['shift', Gauge, t('myShiftTab')],
-              ] as const
-            ).map(([key, Icon, label]) => (
+          <div className="mx-auto grid max-w-md" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
+            {tabs.map(([key, Icon, label]) => (
               <button
                 key={key}
                 onClick={() => setTab(key)}
@@ -127,7 +134,7 @@ function errorText(e: unknown, t: (k: never) => string): string {
 }
 
 /** Staff login form – used on the punch page and the main login page's Staff tab. */
-export function StaffLogin({ onDone, bare, manager }: { onDone: () => void; bare?: boolean; manager?: boolean }) {
+export function StaffLogin({ onDone, bare, manager, as }: { onDone: () => void; bare?: boolean; manager?: boolean; as?: 'godown' | 'delivery' }) {
   const { t, loginWithToken } = useStore();
   const [phone, setPhone] = useState('');
   const [pin, setPin] = useState('');
@@ -143,7 +150,7 @@ export function StaffLogin({ onDone, bare, manager }: { onDone: () => void; bare
         const r = await attendanceApi.managerLogin(phone, pin);
         await loginWithToken(r.token);
       } else {
-        const r = await attendanceApi.staffLogin(phone, pin);
+        const r = await attendanceApi.staffLogin(phone, pin, as);
         staffSession.set(r.token, r.staff.name);
       }
       onDone();
@@ -162,7 +169,7 @@ export function StaffLogin({ onDone, bare, manager }: { onDone: () => void; bare
             <h1 className="mt-5 font-display text-2xl font-extrabold tracking-tight">{t('punchTitle')}</h1>
           </>
         )}
-        <p className={cn('text-sm text-ink-2', !bare && 'mt-1.5')}>{manager ? t('managerLoginHint') : t('punchLoginHint')}</p>
+        <p className={cn('text-sm text-ink-2', !bare && 'mt-1.5')}>{manager ? t('managerLoginHint') : as === 'godown' ? t('godownLoginHint') : as === 'delivery' ? t('deliveryLoginHint') : t('punchLoginHint')}</p>
         <label className="mt-5 block">
           <span className="label">{t('customerPhoneLabel')}</span>
           <input className="input num text-lg" inputMode="tel" autoComplete="tel" placeholder="98765 43210" value={phone} onChange={(e) => setPhone(e.target.value)} autoFocus={!bare} />

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { AlertTriangle, Flame, Lock, Package, Plus, Printer, Receipt, RotateCcw, Trash2, Unlock, UserPlus, Wallet } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { computeLpgDay, lpgSettings, type LpgDayCalc, type LpgRowCalc } from '../lib/lpg';
+import { computeLpgDay, entryQty, lpgSettings, type LpgDayCalc, type LpgRowCalc } from '../lib/lpg';
 import type { LpgConnection, LpgCylinder, LpgDay, LpgItem, LpgPayMode, LpgQtyRow, LpgStockMove } from '../lib/types';
 import { cn, parseAmountExpr, rupee, uid } from '../lib/util';
 import { Card, DateNav, Lcd, MoneyInput, Segmented } from '../components/ui';
@@ -31,7 +31,6 @@ export default function LpgSheet() {
   const { data, date, getLpgDay, updateLpgDay, update, t, toast, role } = useStore();
   const { day } = getLpgDay(date);
   const calc = useMemo(() => computeLpgDay(data, day), [data, day]);
-  const st = lpgSettings(data);
   const lang = data.settings.language;
   const locked = day.locked;
   const nm = (x: { name: string; nameBn: string }) => (lang === 'bn' && x.nameBn ? x.nameBn : x.name);
@@ -45,7 +44,7 @@ export default function LpgSheet() {
       if (patch.ratePaise !== undefined) {
         const latest = Object.keys(draft.lpgDays ?? {}).sort().pop();
         if (latest === date) {
-          draft.settings.lpg = draft.settings.lpg ?? structuredClone(st);
+          draft.settings.lpg = structuredClone(lpgSettings(draft));
           if (kind === 'refills') {
             const c = draft.settings.lpg.cylinders.find((x) => x.id === id);
             if (c) c.refillRatePaise = patch.ratePaise;
@@ -228,7 +227,9 @@ function ConnectionEditor({ day, locked, onChange }: { day: LpgDay; locked: bool
   const cylinders = st.cylinders.filter((c) => c.active);
   const [kind, setKind] = useState<'new' | 'tvin'>('new');
   const [cyl, setCyl] = useState(cylinders[0]?.id ?? '');
+  const [qty, setQty] = useState('1');
   const [amount, setAmount] = useState(String(st.newConnectionRatePaise / 100));
+  const [amountTouched, setAmountTouched] = useState(false);
   const [mode, setMode] = useState<LpgPayMode>('cash');
   const [note, setNote] = useState('');
   const modeLabel = (m: LpgPayMode) => (m === 'cash' ? t('cash') : m === 'online' ? t('phonepe') : t('due'));
@@ -238,12 +239,23 @@ function ConnectionEditor({ day, locked, onChange }: { day: LpgDay; locked: bool
   };
 
   const byMode = (m: LpgPayMode) => day.connections.filter((x) => x.mode === m).reduce((a, x) => a + x.amountPaise, 0);
+  const qtyN = Math.max(0, Math.floor(Number(qty) || 0));
+  const setQtyAuto = (v: string) => {
+    const clean = v.replace(/\D/g, '').slice(0, 4);
+    setQty(clean);
+    // Keep the usual charge in step with the count until the amount is typed by hand.
+    if (!amountTouched) setAmount(String(((st.newConnectionRatePaise * Math.max(1, Number(clean) || 1)) / 100)));
+  };
   const add = () => {
     const paise = parseAmountExpr(amount);
-    if (paise === null || paise < 0) return;
-    onChange([...day.connections, { id: uid(), kind, cylinderId: cyl, amountPaise: paise, mode, note: note.trim() }]);
+    if (paise === null || paise < 0 || qtyN < 1) return;
+    onChange([...day.connections, { id: uid(), kind, cylinderId: cyl, qty: qtyN, amountPaise: paise, mode, note: note.trim() }]);
     setNote('');
+    setQty('1');
+    setAmountTouched(false);
+    setAmount(String(st.newConnectionRatePaise / 100));
   };
+  const patch = (id: string, p: Partial<LpgConnection>) => onChange(day.connections.map((y) => (y.id === id ? { ...y, ...p } : y)));
   const remove = (x: LpgConnection) => {
     const before = day.connections;
     onChange(day.connections.filter((y) => y.id !== x.id));
@@ -260,14 +272,25 @@ function ConnectionEditor({ day, locked, onChange }: { day: LpgDay; locked: bool
                 <span className="num grid h-6 w-6 shrink-0 place-items-center rounded-full bg-sunk text-[11px] font-bold">{i + 1}</span>
                 <div className="min-w-0">
                   <div className="truncate font-semibold">
-                    {x.kind === 'new' ? t('kindNew') : t('kindTvIn')} · <span className="font-normal text-ink-2">{cylName(x.cylinderId)}</span>
+                    {x.kind === 'new' ? t('kindNew') : t('kindTvIn')} · <span className="font-normal text-ink-2">{cylName(x.cylinderId)}</span>{' '}
+                    <span className="num rounded-md bg-sunk px-1.5 text-xs font-bold">× {entryQty(x)}</span>
                   </div>
-                  {x.note && <div className="truncate text-xs text-ink-3">{x.note}</div>}
+                  {(x.note || x.byName) && (
+                    <div className="truncate text-xs text-ink-3">
+                      {x.byName && <span className="font-semibold text-cng">{t('byGodown')}: {x.byName}</span>}
+                      {x.byName && x.note && ' · '}
+                      {x.note}
+                    </div>
+                  )}
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <span className={cn('chip', MODE_TONE[x.mode])}>{modeLabel(x.mode)}</span>
-                <span className="num font-bold">{rupee(x.amountPaise)}</span>
+                {locked ? (
+                  <span className="num font-bold">{rupee(x.amountPaise)}</span>
+                ) : (
+                  <MoneyInput className="w-28" value={x.amountPaise} onCommit={(v) => patch(x.id, { amountPaise: v })} inputClassName="py-1.5 text-sm font-bold" ariaLabel={`${t('amount')} ${i + 1}`} />
+                )}
                 {!locked && (
                   <button className="btn-quiet px-1.5 hover:text-bad" onClick={() => remove(x)} aria-label={t('delete')}>
                     <Trash2 className="h-3.5 w-3.5" />
@@ -291,20 +314,45 @@ function ConnectionEditor({ day, locked, onChange }: { day: LpgDay; locked: bool
             />
             <Segmented value={mode} onChange={setMode} options={(['cash', 'online', 'due'] as const).map((m) => ({ value: m, label: modeLabel(m) }))} />
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-[1.2fr_130px_1.2fr_auto]">
-            <select className="input py-2" value={cyl} onChange={(e) => setCyl(e.target.value)} aria-label={t('cylinder')}>
-              {cylinders.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {lang === 'bn' && c.nameBn ? c.nameBn : c.name}
-                </option>
-              ))}
-            </select>
-            <input className="input num py-2 text-right" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} aria-label={t('amount')} placeholder="₹" />
-            <input className="input py-2" placeholder={t('note')} value={note} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
-            <button className="btn-primary px-4 py-2" onClick={add}>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-[1.6fr_76px_120px_1fr_auto]">
+            <label className="col-span-2 block sm:col-span-1">
+              <span className="label">{t('cylinder')}</span>
+              <select className="input py-2" value={cyl} onChange={(e) => setCyl(e.target.value)} aria-label={t('cylinder')}>
+                {cylinders.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {lang === 'bn' && c.nameBn ? c.nameBn : c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="label">{t('cylCount')}</span>
+              <input className="input num py-2 text-center font-bold" inputMode="numeric" value={qty} onChange={(e) => setQtyAuto(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} aria-label={t('cylCount')} />
+            </label>
+            <label className="block">
+              <span className="label">{t('amountTotal')}</span>
+              <input
+                className="input num py-2 text-right"
+                inputMode="decimal"
+                value={amount}
+                onChange={(e) => {
+                  setAmount(e.target.value);
+                  setAmountTouched(true);
+                }}
+                onKeyDown={(e) => e.key === 'Enter' && add()}
+                aria-label={t('amount')}
+                placeholder="₹"
+              />
+            </label>
+            <label className="col-span-2 block sm:col-span-1">
+              <span className="label">{t('note')}</span>
+              <input className="input py-2" placeholder={t('note')} value={note} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
+            </label>
+            <button className="btn-primary col-span-2 self-end px-4 py-2 sm:col-span-1" onClick={add} disabled={qtyN < 1}>
               <UserPlus className="h-4 w-4" /> {t('addConnection')}
             </button>
           </div>
+          <p className="text-[11px] text-ink-3">{t('tvInStockHint')}</p>
         </div>
       )}
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-2">
@@ -330,15 +378,20 @@ function RefundEditor({ day, locked, onChange }: { day: LpgDay; locked: boolean;
   const lang = data.settings.language;
   const cylinders = st.cylinders.filter((c) => c.active);
   const [cyl, setCyl] = useState(cylinders[0]?.id ?? '');
+  const [qty, setQty] = useState('1');
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
+  const qtyN = Math.max(0, Math.floor(Number(qty) || 0));
+  const paiseIn = amount.trim() === '' ? 0 : parseAmountExpr(amount);
+  const canAdd = qtyN >= 1 && paiseIn !== null && paiseIn >= 0;
   const add = () => {
-    const paise = parseAmountExpr(amount);
-    if (!paise || paise <= 0) return;
-    onChange([...day.refunds, { id: uid(), cylinderId: cyl, amountPaise: paise, note: note.trim() }]);
+    if (!canAdd) return;
+    onChange([...day.refunds, { id: uid(), cylinderId: cyl, qty: qtyN, amountPaise: paiseIn ?? 0, note: note.trim() }]);
     setAmount('');
+    setQty('1');
     setNote('');
   };
+  const patch = (id: string, p: Partial<LpgDay['refunds'][number]>) => onChange(day.refunds.map((y) => (y.id === id ? { ...y, ...p } : y)));
   return (
     <div className="space-y-2 p-4 sm:p-5">
       {day.refunds.map((x) => (
@@ -348,10 +401,17 @@ function RefundEditor({ day, locked, onChange }: { day: LpgDay; locked: boolean;
               const c = st.cylinders.find((y) => y.id === x.cylinderId);
               return c ? (lang === 'bn' && c.nameBn ? c.nameBn : c.name) : '—';
             })()}
+            {' '}
+            <span className="num rounded-md bg-sunk px-1.5 text-xs font-bold">× {entryQty(x)}</span>
+            {x.byName && <span className="text-xs font-semibold text-cng"> · {t('byGodown')}: {x.byName}</span>}
             {x.note && <span className="text-ink-3"> · {x.note}</span>}
           </span>
           <span className="flex items-center gap-1">
-            <span className="num font-bold text-bad">−{rupee(x.amountPaise)}</span>
+            {locked ? (
+              <span className="num font-bold text-bad">−{rupee(x.amountPaise)}</span>
+            ) : (
+              <MoneyInput className="w-28" value={x.amountPaise} onCommit={(v) => patch(x.id, { amountPaise: v })} inputClassName="py-1.5 text-sm font-bold text-bad" ariaLabel={`${t('refundAmount')}`} />
+            )}
             {!locked && (
               <button
                 className="btn-quiet px-1.5 hover:text-bad"
@@ -369,17 +429,30 @@ function RefundEditor({ day, locked, onChange }: { day: LpgDay; locked: boolean;
         </div>
       ))}
       {!locked && (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-[1.2fr_130px_1.2fr_auto]">
-          <select className="input py-2" value={cyl} onChange={(e) => setCyl(e.target.value)} aria-label={t('cylinder')}>
-            {cylinders.map((c) => (
-              <option key={c.id} value={c.id}>
-                {lang === 'bn' && c.nameBn ? c.nameBn : c.name}
-              </option>
-            ))}
-          </select>
-          <input className="input num py-2 text-right" inputMode="decimal" placeholder="₹ 0" value={amount} onChange={(e) => setAmount(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} aria-label={t('amount')} />
-          <input className="input py-2" placeholder={t('note')} value={note} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
-          <button className="btn-ghost px-3 py-2" onClick={add} disabled={!parseAmountExpr(amount)}>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-[1.6fr_76px_120px_1fr_auto]">
+          <label className="col-span-2 block sm:col-span-1">
+            <span className="label">{t('cylinder')}</span>
+            <select className="input py-2" value={cyl} onChange={(e) => setCyl(e.target.value)} aria-label={t('cylinder')}>
+              {cylinders.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {lang === 'bn' && c.nameBn ? c.nameBn : c.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className="label">{t('cylCount')}</span>
+            <input className="input num py-2 text-center font-bold" inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value.replace(/\D/g, '').slice(0, 4))} onKeyDown={(e) => e.key === 'Enter' && add()} aria-label={`${t('tvReturn')} ${t('cylCount')}`} />
+          </label>
+          <label className="block">
+            <span className="label">{t('refundAmount')}</span>
+            <input className="input num py-2 text-right" inputMode="decimal" placeholder="₹ 0" value={amount} onChange={(e) => setAmount(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} aria-label={t('refundAmount')} />
+          </label>
+          <label className="col-span-2 block sm:col-span-1">
+            <span className="label">{t('note')}</span>
+            <input className="input py-2" placeholder={t('note')} value={note} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
+          </label>
+          <button className="btn-ghost col-span-2 self-end px-3 py-2 sm:col-span-1" onClick={add} disabled={!canAdd}>
             <Plus className="h-4 w-4" /> {t('addRefund')}
           </button>
         </div>
@@ -525,8 +598,9 @@ function StockCard({ calc, locked, onMove }: { calc: LpgDayCalc; locked: boolean
                   </td>
                   <td className="px-2 py-2.5">{trio(s.openFull, s.openEmpty, s.openDefective)}</td>
                   <td className="num px-2 py-2.5 text-center text-xs text-ink-2">
-                    {s.refilled + s.newConnections}
-                    {s.returned > 0 && <span className="block text-[10px] text-ink-3">+{s.returned} TV</span>}
+                    {s.refilled + s.newConnections + s.tvIn}
+                    {s.tvIn > 0 && <span className="block text-[10px] text-ink-3">{t('tvInShort')} −{s.tvIn}</span>}
+                    {s.returned > 0 && <span className="block text-[10px] text-ok">{t('tvOutShort')} +{s.returned}</span>}
                   </td>
                   <td className="px-2 py-2">{num(s.move.received, 'received', s.cylinder.id, `${name} ${t('receivedFull')}`)}</td>
                   <td className="px-2 py-2">{num(s.move.emptySent, 'emptySent', s.cylinder.id, `${name} ${t('emptySent')}`)}</td>
