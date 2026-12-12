@@ -5,6 +5,7 @@ import { AttendanceError, attendanceApi, type CylCount, type GodownEntry, type G
 import type { LpgStockMove } from '../lib/types';
 import { cn, shiftDate, todayISO, uid } from '../lib/util';
 import { Card, Segmented } from '../components/ui';
+import { RegisterPhotos } from '../components/StaffDocs';
 
 type MyConn = GodownSave['connections'][number] & { priced?: boolean };
 type MyRefund = GodownSave['refunds'][number] & { priced?: boolean };
@@ -18,7 +19,7 @@ const int = (v: string) => Math.max(0, Math.min(100000, Math.floor(Number(v.repl
  * new connection and taken back on TV out / TV return. No money is shown;
  * the office prices TV entries on the LPG sheet.
  */
-export function GodownStock({ token, onLogout }: { token: string; onLogout: () => void }) {
+export function GodownStock({ token, name, onLogout }: { token: string; name: string; onLogout: () => void }) {
   const { t, data, toast } = useStore();
   const lang = data.settings.language;
   const today = todayISO();
@@ -248,6 +249,8 @@ export function GodownStock({ token, onLogout }: { token: string; onLogout: () =
               setDirty(true);
             }}
           />
+
+          <RegisterPhotos token={token} name={name} onLogout={onLogout} date={date} />
 
           {work.trips && work.trips.length > 0 && <TripsToday trips={work.trips} cylName={cylName} lang={lang} />}
 

@@ -6,6 +6,7 @@ import type { Entry, PaymentMethod, Settings, ShiftSheet } from '../lib/types';
 import { cn, litresFmt, parseAmountExpr, rupee, uid } from '../lib/util';
 import { DiffBadge, Lcd, Modal, MoneyInput, ProductTag, Segmented } from './ui';
 import { LineItemsEditor, QuickAmountList } from './EntryList';
+import { ShiftShop } from './ShiftShop';
 
 /*
  * The money side of one worker's shift, shared by the owner's Meter Sheet and
@@ -315,6 +316,7 @@ export function ShiftMoney({
   customers,
   onNewCustomer,
   twoUp,
+  shopAvail = null,
 }: {
   shift: ShiftSheet;
   sc: ShiftCalc;
@@ -326,6 +328,8 @@ export function ShiftMoney({
   onNewCustomer?: (name: string, vehicle: string) => string;
   /** Put the slip boxes two per row (wide column). */
   twoUp?: string;
+  /** Lubricant / soap stock before this shift's own sales (null = not known). */
+  shopAvail?: Record<string, number> | null;
 }) {
   const { t } = useStore();
   const methodName = (m: { name: string; nameBn: string }) => (settings.language === 'bn' && m.nameBn ? m.nameBn : m.name);
@@ -390,6 +394,7 @@ export function ShiftMoney({
         >
           <LineItemsEditor key={`oi-${shift.id}`} items={shift.otherIn ?? []} disabled={locked} placeholder={t('otherInPlaceholder')} onChange={(next) => edit((s) => (s.otherIn = next))} />
         </LineBox>
+        <ShiftShop shift={shift} settings={settings} locked={locked} edit={edit} avail={shopAvail} />
         <LineBox className={full} icon={<Receipt className="h-4 w-4" />} accent="bg-bad" title={t('shiftExpenses')} hint={t('shiftExpensesHint')} total={sc.shiftExpensesPaise}>
           <LineItemsEditor key={`exp-${shift.id}`} items={shift.expenses ?? []} disabled={locked} placeholder={t('expensePlaceholder')} onChange={(next) => edit((s) => (s.expenses = next))} />
         </LineBox>
@@ -431,6 +436,7 @@ export function ShiftBreakdown({ sc, methods, settings, cols = 1 }: { sc: ShiftC
   ];
   const less: [string, number][] = [
     [t('otherCashIn'), sc.otherInPaise],
+    [t('lubricants'), sc.lubePaise],
     [t('depositReceived'), sc.depositPaise],
   ].filter(([, v]) => (v as number) > 0) as [string, number][];
   return (
@@ -552,6 +558,7 @@ export function ShiftEndModal({
             {line(t('sale'), sc.salePaise)}
             {sc.otherInPaise > 0 && line(t('otherCashIn'), sc.otherInPaise, '+')}
             {sc.depositPaise > 0 && line(t('depositReceived'), sc.depositPaise, '+')}
+            {sc.lubePaise > 0 && line(t('lubricants'), sc.lubePaise, '+')}
             {sc.onlinePaise > 0 && line(t('online'), sc.onlinePaise, '−')}
             {sc.cardPaise > 0 && line(t('card'), sc.cardPaise, '−')}
             {methods.filter((m) => (sc.extraPaise[m.id] ?? 0) > 0).map((m) => line(methodName(m), sc.extraPaise[m.id], '−'))}

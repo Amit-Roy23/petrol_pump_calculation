@@ -65,6 +65,43 @@ export interface DutyRecord {
   beforePhotoId: string;
   finishedAt: string | null;
   afterPhotoId: string | null;
+  /** Whose list the job came from: petrol staff, LPG delivery boy or godown keeper (absent on early jobs = petrol). */
+  group?: string;
+  /** What was done, for an "Other" job. */
+  note?: string;
+}
+
+/**
+ * A photo record a staff member hands in: an LPG delivery boy's oil (fuel)
+ * slip with the amount, or a photo of the godown keeper's SQC / IN-OUT
+ * register page.
+ */
+export interface StaffDoc {
+  id: string;
+  kind: 'oil' | 'sqc' | 'inout';
+  business: string;
+  /** Business day (YYYY-MM-DD). */
+  date: string;
+  staffId: string;
+  staffName: string;
+  /** Server time (ISO). */
+  at: string;
+  photoId: string;
+  /** Oil slips only. */
+  amountPaise?: number;
+  vehicleNo?: string;
+  note: string;
+  /** Oil slip already added to the LPG day's cost (D) by the office. */
+  costAddedAt?: string | null;
+}
+
+export interface DocFilter {
+  kind?: StaffDoc['kind'];
+  staffId?: string;
+  /** Inclusive dates (YYYY-MM-DD). */
+  from?: string;
+  to?: string;
+  limit?: number;
 }
 
 /** Cylinders on one delivery trip, per cylinder type. */
@@ -158,6 +195,14 @@ export interface Store {
   /** Newest first. */
   trips(filter: TripFilter): Promise<TripRecord[]>;
   deleteTrip(id: string): Promise<boolean>;
+  /** Staff photo records (oil slips, register pages). */
+  addDoc(rec: StaffDoc, photo: string): Promise<void>;
+  doc(id: string): Promise<StaffDoc | null>;
+  /** Newest first. */
+  docs(filter: DocFilter): Promise<StaffDoc[]>;
+  putDoc(rec: StaffDoc): Promise<void>;
+  /** Removes the record and its photo. */
+  deleteDoc(id: string): Promise<boolean>;
 }
 
 /* ---------------- MongoDB implementation ---------------- */
@@ -375,6 +420,40 @@ export function mongoStore(): Store {
       if (rec.signatureId) await d.collection<{ _id: string }>('attendance_photos').deleteOne({ _id: rec.signatureId });
       return true;
     },
+    async addDoc(rec, photo) {
+      const d = await db();
+      await d.collection<{ _id: string; data: string; at: string }>('attendance_photos').insertOne({ _id: rec.photoId, data: photo, at: rec.at });
+      await d.collection<StaffDoc & { _id: string }>('staff_docs').insertOne({ ...rec, _id: rec.id });
+    },
+    async doc(id) {
+      const d = await db();
+      const r = await d.collection<StaffDoc & { _id: string }>('staff_docs').findOne({ _id: id }, { projection: { _id: 0 } });
+      return (r as StaffDoc | null) ?? null;
+    },
+    async docs(f) {
+      const d = await db();
+      const q: Record<string, unknown> = {};
+      if (f.kind) q.kind = f.kind;
+      if (f.staffId) q.staffId = f.staffId;
+      if (f.from || f.to) q.date = { ...(f.from ? { $gte: f.from } : {}), ...(f.to ? { $lte: f.to } : {}) };
+      return (await d
+        .collection<StaffDoc & { _id: string }>('staff_docs')
+        .find(q, { projection: { _id: 0 } })
+        .sort({ at: -1 })
+        .limit(f.limit ?? 500)
+        .toArray()) as StaffDoc[];
+    },
+    async putDoc(rec) {
+      const d = await db();
+      await d.collection<StaffDoc & { _id: string }>('staff_docs').replaceOne({ _id: rec.id }, { ...rec }, { upsert: true });
+    },
+    async deleteDoc(id) {
+      const d = await db();
+      const rec = await d.collection<StaffDoc & { _id: string }>('staff_docs').findOneAndDelete({ _id: id });
+      if (!rec) return false;
+      await d.collection<{ _id: string }>('attendance_photos').deleteOne({ _id: rec.photoId });
+      return true;
+    },
     async deletePunch(id) {
       const d = await db();
       const rec = await d.collection<PunchRecord & { _id: string }>('attendance').findOneAndDelete({ _id: id });
@@ -391,6 +470,7 @@ export function memoryStore(): Store {
   const s: Snapshot = { rev: 0, settings: null, customers: [], receipts: [], days: {}, lpgDays: {}, wineDays: {} };
   const punchRows: PunchRecord[] = [];
   const dutyRows: DutyRecord[] = [];
+  const docRows = new Map<string, StaffDoc>();
   const tripRows = new Map<string, TripRecord>();
   const photos = new Map<string, string>();
   return {
@@ -475,6 +555,31 @@ export function memoryStore(): Store {
       if (!r) return false;
       if (r.signatureId) photos.delete(r.signatureId);
       tripRows.delete(id);
+      return true;
+    },
+    async addDoc(rec, photo) {
+      docRows.set(rec.id, structuredClone(rec));
+      photos.set(rec.photoId, photo);
+    },
+    async doc(id) {
+      const r = docRows.get(id);
+      return r ? structuredClone(r) : null;
+    },
+    async docs(f) {
+      return [...docRows.values()]
+        .filter((r) => (!f.kind || r.kind === f.kind) && (!f.staffId || r.staffId === f.staffId) && (!f.from || r.date >= f.from) && (!f.to || r.date <= f.to))
+        .sort((a, b) => b.at.localeCompare(a.at))
+        .slice(0, f.limit ?? 500)
+        .map((r) => structuredClone(r));
+    },
+    async putDoc(rec) {
+      docRows.set(rec.id, structuredClone(rec));
+    },
+    async deleteDoc(id) {
+      const r = docRows.get(id);
+      if (!r) return false;
+      photos.delete(r.photoId);
+      docRows.delete(id);
       return true;
     },
     async deletePunch(id) {

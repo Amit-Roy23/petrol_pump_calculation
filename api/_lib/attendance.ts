@@ -4,7 +4,8 @@ import { ledgerAccess } from './access';
 import { missingEnv } from './env';
 import { bearer, queryParam, readJson, send, type Req, type Res } from './http';
 import type { DutyRecord, Json, PunchRecord, Store } from './store';
-import { dutyTasks } from './duties';
+import { DUTY_GROUPS, dutyGroupOf, dutyTasks, groupBusiness, OTHER_TASK } from './duties';
+import { docAdd, docDeleteOwn, docMarkCost, docsView, type DocAddBody } from './staffdocs';
 import { tripClose, tripEdit, tripStart, tripUpdate, tripsForDay, tripsView, type TripCloseBody, type TripEditBody, type TripStartBody } from './trips';
 import { WorkError, petrolSave, petrolView, type SaveBody } from './staffwork';
 import { lpgSave, lpgView, type GodownSaveBody } from './lpgwork';
@@ -51,6 +52,7 @@ interface Geofence {
 export const OPEN_SHIFT_HOURS = 16;
 /** ~300 KB of base64 is plenty for a 480 px JPEG selfie. */
 const MAX_PHOTO = 400_000;
+const isJpeg = (v: unknown): v is string => typeof v === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(v) && v.length <= MAX_PHOTO;
 
 const last10 = (phone: string) => phone.replace(/\D/g, '').slice(-10);
 
@@ -92,7 +94,13 @@ const fail = (res: Res, status: number, error: string) => send(res, status, { er
  *   duties      (GET, staff)    → cleaning task list + the staff member's recent duties
  *   duty-start  (POST, staff)   {taskId, photo} → before photo
  *   duty-finish (POST, staff)   {id, photo} → after photo
- *   duty-list   (GET, owner / petrol manager) ?from&to → everyone's duties (no photos)
+ *   duty-list   (GET, owner / manager) ?from&to&business=petrol|lpg → everyone's jobs (no photos)
+ *   docs        (GET, delivery / godown) → own oil slips / register photos of the last days
+ *   doc-add     (POST, delivery: kind oil {amountPaise, vehicleNo}; godown: kind sqc | inout) {date, photo, note}
+ *   doc-delete  (POST, the same staff) ?id – today / yesterday, not yet used by the office
+ *   doc-list    (GET, owner / LPG manager) ?from&to → oil slips and register photos
+ *   doc-cost    (POST, owner / LPG manager) ?id&added=1|0 – oil slip added to cost (D)
+ *   doc-remove  (POST, owner) ?id
  *   trips       (GET, delivery) → own recent trips, cylinder list, vehicle / name suggestions
  *   trip-start  (POST, delivery) {date, vehicleNo, driverName, helperName, kmStart, cylinders: {id: {outFull}}}
  *   trip-update (POST, delivery) {id, …same} – only while the trip is open
@@ -134,7 +142,7 @@ export function attendanceHandler(getStore: () => Store, now: () => Date = () =>
       if (!token) return fail(res, 401, 'Login required');
 
       /* ---------- staff actions ---------- */
-      if (['status', 'punch', 'petrol', 'petrol-save', 'lpg', 'lpg-save', 'duties', 'duty-start', 'duty-finish', 'trips', 'trip-start', 'trip-update', 'trip-close'].includes(action)) {
+      if (['status', 'punch', 'petrol', 'petrol-save', 'lpg', 'lpg-save', 'duties', 'duty-start', 'duty-finish', 'trips', 'trip-start', 'trip-update', 'trip-close', 'docs', 'doc-add', 'doc-delete'].includes(action)) {
         if (token.role !== 'staff') return fail(res, 403, 'Staff login required');
         const settings = await store.settings();
         const staff = staffList(settings).find((s) => s.id === token.sid);
@@ -177,22 +185,44 @@ export function attendanceHandler(getStore: () => Store, now: () => Date = () =>
           }
         }
 
-        /* Cleaning duties at the petrol pump: a photo before and after each job. */
+        /* LPG photo records: delivery boy's oil slips, godown keeper's register pages. */
+        if (action === 'docs' || action === 'doc-add' || action === 'doc-delete') {
+          const me = { id: staff.id, name: staff.name, role: staffRole(staff) };
+          try {
+            if (action === 'docs') {
+              if (me.role !== 'delivery' && me.role !== 'godown') return fail(res, 403, 'Not allowed for your login');
+              return send(res, 200, await docsView(store, me, now()));
+            }
+            if (req.method !== 'POST') return fail(res, 405, 'Method not allowed');
+            if (action === 'doc-delete') return send(res, 200, await docDeleteOwn(store, me, queryParam(req, 'id') ?? '', now()));
+            return send(res, 200, await docAdd(store, me, ((await readJson(req)) ?? {}) as DocAddBody, now(), isJpeg));
+          } catch (e) {
+            if (e instanceof WorkError) return fail(res, e.status, e.message);
+            throw e;
+          }
+        }
+
+        /* Activities with a photo before and after: petrol staff's cleaning, the delivery boy's vehicle, the godown keeper's checks. */
         if (action === 'duties' || action === 'duty-start' || action === 'duty-finish') {
-          if (!staffBusinesses(staff).includes('petrol')) return fail(res, 403, 'You are not set up to work at the petrol pump');
-          const tasks = dutyTasks(settings);
+          const group = dutyGroupOf(staffRole(staff), staffBusinesses(staff));
+          if (!group) return fail(res, 403, 'You are not set up to work at the petrol pump');
+          const tasks = dutyTasks(settings, group);
           if (action === 'duties') {
             const recent = await store.duties({ staffId: staff.id, from: new Date(now().getTime() - 3 * 86400_000).toISOString(), limit: 60 });
             return send(res, 200, { tasks, duties: recent, serverTime: now().toISOString() });
           }
           if (req.method !== 'POST') return fail(res, 405, 'Method not allowed');
-          const b = ((await readJson(req)) ?? {}) as { taskId?: string; id?: string; photo?: string };
+          const b = ((await readJson(req)) ?? {}) as { taskId?: string; id?: string; photo?: string; note?: string };
           if (typeof b.photo !== 'string' || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(b.photo) || b.photo.length > MAX_PHOTO) return fail(res, 400, 'A photo is required');
           const at = now().toISOString();
           if (action === 'duty-start') {
             const task = tasks.find((x) => x.id === b.taskId);
             if (!task) return fail(res, 400, 'Pick a job from the list');
-            const rec: DutyRecord = { id: randomUUID(), staffId: staff.id, staffName: staff.name, business: 'petrol', taskId: task.id, taskName: task.name, taskNameBn: task.nameBn, startedAt: at, beforePhotoId: randomUUID(), finishedAt: null, afterPhotoId: null };
+            // "Other": what was done is typed in, and becomes the job's name.
+            const note = typeof b.note === 'string' ? b.note.trim().replace(/\s+/g, ' ').slice(0, 100) : '';
+            if (task.id === OTHER_TASK.id && note.length < 2) return fail(res, 400, 'Write what you are doing');
+            const named = task.id === OTHER_TASK.id ? { taskName: note, taskNameBn: note, note } : { taskName: task.name, taskNameBn: task.nameBn };
+            const rec: DutyRecord = { id: randomUUID(), staffId: staff.id, staffName: staff.name, business: groupBusiness(group), group, taskId: task.id, ...named, startedAt: at, beforePhotoId: randomUUID(), finishedAt: null, afterPhotoId: null };
             await store.addDuty(rec, b.photo);
             return send(res, 200, { ok: true, duty: rec });
           }
@@ -292,9 +322,35 @@ export function attendanceHandler(getStore: () => Store, now: () => Date = () =>
         }
       }
       if (action === 'duty-list') {
-        if (!parts.includes('petrol')) return fail(res, 403, 'Petrol pump only');
+        // ?business=petrol (default) or lpg (delivery boys + godown keeper).
+        const business = queryParam(req, 'business') === 'lpg' ? 'lpg' : 'petrol';
+        if (!parts.includes(business)) return fail(res, 403, business === 'lpg' ? 'LPG only' : 'Petrol pump only');
         const rows = await store.duties({ from: queryParam(req, 'from') || undefined, to: queryParam(req, 'to') || undefined, staffId: queryParam(req, 'staffId') || undefined });
-        return send(res, 200, { duties: rows, tasks: dutyTasks(await store.settings()) });
+        const settings = await store.settings();
+        const groups = DUTY_GROUPS.filter((g) => groupBusiness(g) === business);
+        return send(res, 200, {
+          duties: rows.filter((r) => (r.business ?? 'petrol') === business),
+          tasks: groups.flatMap((g) => dutyTasks(settings, g).filter((x) => x.id !== OTHER_TASK.id || g === groups[groups.length - 1])),
+          groups: Object.fromEntries(groups.map((g) => [g, dutyTasks(settings, g)])),
+        });
+      }
+      if (action === 'doc-list' || action === 'doc-cost' || action === 'doc-remove') {
+        if (!parts.includes('lpg')) return fail(res, 403, 'LPG only');
+        if (action === 'doc-list') {
+          const isDate = (v: string | undefined) => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
+          const from = queryParam(req, 'from');
+          const to = queryParam(req, 'to');
+          return send(res, 200, { docs: await store.docs({ from: isDate(from) ? from : undefined, to: isDate(to) ? to : undefined }) });
+        }
+        if (req.method !== 'POST') return fail(res, 405, 'Method not allowed');
+        try {
+          if (action === 'doc-cost') return send(res, 200, await docMarkCost(store, queryParam(req, 'id') ?? '', queryParam(req, 'added') !== '0', now()));
+        } catch (e) {
+          if (e instanceof WorkError) return fail(res, e.status, e.message);
+          throw e;
+        }
+        if (access.role !== 'owner') return fail(res, 403, 'Only the owner can delete');
+        return (await store.deleteDoc(queryParam(req, 'id') ?? '')) ? send(res, 200, { ok: true }) : fail(res, 404, 'Not found');
       }
       if (action === 'photo') {
         const data = await store.photo(queryParam(req, 'id') ?? '');

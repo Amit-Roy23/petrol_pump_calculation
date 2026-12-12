@@ -84,7 +84,9 @@ describe('LPG delivery trips (the delivery boys register)', () => {
     expect((await post('trip-close', d, { ...back, kmEnd: 45000 })).body.error).toMatch(/less than start/);
     expect((await post('trip-close', d, { ...back, cylinders: { dom142: { inFull: 43 } } })).body.error).toMatch(/more full cylinders back/);
 
-    const c = await post('trip-close', d, back);
+    // 14.2 kg: 38 sold but 37 empties back – the reason must be written (sale = equivalent empty return).
+    expect((await post('trip-close', d, back)).body.error).toMatch(/don't match the sale/);
+    const c = await post('trip-close', d, { ...back, note: '1 new connection at Kalitala' });
     expect(c.status).toBe(200);
     // What went out stays as loaded (the 99 sent with the close is ignored).
     expect(c.body.trip.cylinders).toEqual({ dom142: { outFull: 42, inFull: 4, inEmpty: 37 }, com19: { outFull: 5, inFull: 1, inEmpty: 4 } });
@@ -135,7 +137,7 @@ describe('LPG delivery trips (the delivery boys register)', () => {
   it('the office lists, corrects and (owner only) deletes trips; the godown keeper sees the day read-only', async () => {
     const d = await tokenOf('9222222222', '2222', 'delivery');
     const { trip } = (await post('trip-start', d, loading)).body;
-    await post('trip-close', d, { id: trip.id, kmEnd: 45250, signature: sig, cylinders: { dom142: { inFull: 2, inEmpty: 38 } } });
+    expect((await post('trip-close', d, { id: trip.id, kmEnd: 45250, signature: sig, cylinders: { dom142: { inFull: 2, inEmpty: 38 }, com19: { inEmpty: 5 } } })).status).toBe(200);
 
     const { token: owner } = issueToken();
     const mona = await tokenOf('9444444444', '4444', 'manager');

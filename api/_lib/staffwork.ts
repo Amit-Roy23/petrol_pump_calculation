@@ -1,3 +1,4 @@
+import { cleanGifts, cleanLubes, shopAvailFor, shopSettings, type GiftEntry, type LubeSale } from './pumpshop';
 import { randomUUID } from 'crypto';
 import type { Json, Store } from './store';
 
@@ -38,6 +39,9 @@ export interface StaffShift {
   /** P.T.M machine batch time. */
   ptmStart?: string;
   ptmEnd?: string;
+  /** Lubricants sold (money inside the cash / slips) and soap given as a gift. */
+  lubes?: LubeSale[];
+  gifts?: GiftEntry[];
   /** Set when the staff member pressed "Submit & close shift". */
   submittedAt?: string;
   submittedBy?: string;
@@ -217,7 +221,9 @@ function unclaimed(sh: StaffShift): boolean {
     !Object.values(sh.extra ?? {}).some((x) => x?.length) &&
     !(sh.expenses ?? []).length &&
     !(sh.otherIn ?? []).length &&
-    !(sh.deposits ?? []).length
+    !(sh.deposits ?? []).length &&
+    !(sh.lubes ?? []).length &&
+    !(sh.gifts ?? []).length
   );
 }
 
@@ -343,6 +349,7 @@ export async function petrolView(store: Store, me: WorkStaff, date: string, now:
       paymentMethods: methods(settings),
       shiftTemplates: templates(settings),
       staff,
+      pumpShop: shopSettings(settings),
     },
     customers: (customers as { id: string; name: string; deleted?: boolean }[])
       .filter((c) => c && typeof c.id === 'string' && !c.deleted)
@@ -350,6 +357,8 @@ export async function petrolView(store: Store, me: WorkStaff, date: string, now:
     day: day ? redactDay(day as unknown as Day, me.id) : null,
     /** Tank stock carried in from the day before (centilitres), or null if the station doesn't keep stock. */
     stockCarried: stockKept ? stockCarried : null,
+    /** Lubricant / soap pieces in stock before my own shifts of the day (null = not kept). */
+    shopAvail: await shopAvailFor(store, settings, date, me.id),
     previousDays: (before as unknown as Day[]).map((d) => redactDay(d, '__none__')),
   };
 }
@@ -572,6 +581,8 @@ export async function petrolSave(store: Store, me: WorkStaff, body: SaveBody, no
     expenses: cleanLines(input.expenses),
     remark: str(input.remark, 200),
     otherIn: cleanLines(input.otherIn),
+    lubes: cleanLubes(settings, input.lubes),
+    gifts: cleanGifts(input.gifts),
     deposits,
     ptmStart: cleanTime(input.ptmStart),
     ptmEnd: cleanTime(input.ptmEnd),

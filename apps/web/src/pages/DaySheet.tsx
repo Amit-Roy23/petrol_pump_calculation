@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, ArrowRight, Receipt, Wallet, Lock, Plus, Printer, Smartphone, Trash2, Unlock, UserRound } from 'lucide-react';
+import { availableTo, shopStock } from '../lib/shop';
 import { useStore } from '../lib/store';
 import { staffFor } from '../lib/staff';
 import {
@@ -417,7 +418,7 @@ function MachineSheetView({ calc, locked }: { calc: SheetCalc; locked: boolean }
                 </span>
               )}
             </div>
-            <ShiftMoney shift={shift} sc={sc} settings={settings} methods={methods} locked={shiftLocked} edit={(fn) => edit((s) => fn(s))} twoUp="grid-cols-1" />
+            <ShiftMoney shift={shift} sc={sc} settings={settings} methods={methods} locked={shiftLocked} edit={(fn) => edit((s) => fn(s))} twoUp="grid-cols-1" shopAvail={availableTo(shopStock(data, date, shift.id))} />
             <p className="mt-2 text-[11px] text-ink-3">{t('onlineHint')}</p>
           </Card>
 
