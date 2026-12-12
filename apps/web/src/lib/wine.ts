@@ -177,6 +177,14 @@ export interface WineDayCalc {
   cashCountedPaise: number;
   /** counted − expected (negative = short). */
   cashDiffPaise: number;
+  /** Balance sheet: cash deposited in the bank today. */
+  bankDepositPaise: number;
+  /** Cash in hand: counted (else expected) cash − bank deposit. */
+  cashInHandPaise: number;
+  /** Money in the bank from today: deposit + UPI + card. */
+  bankTotalPaise: number;
+  /** Cash in hand + bank. */
+  totalBalancePaise: number;
   hasError: boolean;
 }
 
@@ -225,6 +233,8 @@ export function computeWineDay(data: AppData, day: WineDay): WineDayCalc {
   const duePaise = sumPaise(day.dues) + billByMode('due');
   const expensesPaise = sumPaise(day.expenses);
   const expectedCashPaise = salePaise - onlinePaise - cardPaise - duePaise - expensesPaise;
+  const bankDepositPaise = sumPaise(day.bank ?? []);
+  const cashInHandPaise = (day.cashCountedPaise > 0 ? day.cashCountedPaise : expectedCashPaise) - bankDepositPaise;
   return {
     day,
     rows,
@@ -250,6 +260,10 @@ export function computeWineDay(data: AppData, day: WineDay): WineDayCalc {
     expectedCashPaise,
     cashCountedPaise: day.cashCountedPaise,
     cashDiffPaise: day.cashCountedPaise - expectedCashPaise,
+    bankDepositPaise,
+    cashInHandPaise,
+    bankTotalPaise: bankDepositPaise + onlinePaise + cardPaise,
+    totalBalancePaise: cashInHandPaise + bankDepositPaise + onlinePaise + cardPaise,
     hasError: rows.some((r) => r.error),
   };
 }

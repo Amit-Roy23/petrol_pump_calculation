@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, Banknote, CreditCard, Lock, PackagePlus, Printer, Receipt, Search, Smartphone, Unlock, UserRound, Wallet, Wine } from 'lucide-react';
+import { AlertTriangle, Banknote, CreditCard, Landmark, Lock, PackagePlus, Printer, Receipt, Search, Smartphone, Unlock, UserRound, Wallet, Wine } from 'lucide-react';
 import { WineInvoiceModal, newInvoiceTarget, type InvoiceTarget } from '../components/WineInvoiceModal';
 import { useStore } from '../lib/store';
 import { computeWineDay, wineSettings, type WineDayCalc, type WineRowCalc } from '../lib/wine';
@@ -149,6 +149,7 @@ export default function WineSheet() {
 
         <div className="xl:sticky xl:top-6">
           <MoneyCard calc={calc} locked={locked} edit={edit} />
+          <BalanceSheet calc={calc} locked={locked} edit={edit} />
         </div>
       </div>
 
@@ -346,6 +347,56 @@ function MoneyCard({ calc, locked, edit }: { calc: WineDayCalc; locked: boolean;
 }
 
 /** Day-end view: how much sold, and how the money came in. */
+/**
+ * The manager's day balance sheet: cash in hand, bank (cash deposited +
+ * UPI + card, which go straight to the bank) and the total balance.
+ */
+function BalanceSheet({ calc, locked, edit }: { calc: WineDayCalc; locked: boolean; edit: (fn: (d: WineDay) => void) => void }) {
+  const { t } = useStore();
+  const day = calc.day;
+  const row = (label: string, v: number, sub?: string, strong?: boolean) => (
+    <div className={cn('flex items-baseline justify-between gap-3', strong && 'font-semibold')}>
+      <span className={strong ? '' : 'text-ink-2'}>
+        {label}
+        {sub && <span className="block text-[11px] font-normal text-ink-3">{sub}</span>}
+      </span>
+      <span className="num">{rupee(v)}</span>
+    </div>
+  );
+  return (
+    <Card className="overflow-hidden">
+      <div className="flex items-center gap-2 border-b border-line px-4 py-3 font-display font-bold sm:px-5">
+        <Landmark className="h-5 w-5 text-cng" /> {t('balanceSheetTitle')}
+      </div>
+      <div className="space-y-3 p-4 text-sm sm:p-5">
+        <div className="space-y-1.5 rounded-xl border border-line p-3">
+          <div className="flex items-center gap-1.5 font-display font-bold">
+            <Banknote className="h-4 w-4 text-ok" /> {t('bsCash')}
+          </div>
+          {row(day.cashCountedPaise > 0 ? t('countedCash') : t('expectedCash'), day.cashCountedPaise > 0 ? day.cashCountedPaise : calc.expectedCashPaise)}
+          {calc.bankDepositPaise > 0 && row(t('bsLessDeposit'), -calc.bankDepositPaise)}
+          {row(t('bsCashInHand'), calc.cashInHandPaise, undefined, true)}
+        </div>
+        <div className="space-y-1.5 rounded-xl border border-line p-3">
+          <div className="flex items-center gap-1.5 font-display font-bold">
+            <Landmark className="h-4 w-4 text-cng" /> {t('bsBank')}
+          </div>
+          <div className="label">{t('todayBank')}</div>
+          <LineItemsEditor items={day.bank ?? []} disabled={locked} placeholder={t('bankPlaceholder')} onChange={(n) => edit((d) => (d.bank = n))} />
+          {row(t('upiSlips'), calc.onlinePaise)}
+          {row(t('card'), calc.cardPaise)}
+          {row(t('bsBankTotal'), calc.bankTotalPaise, undefined, true)}
+        </div>
+        <div className="flex items-center justify-between gap-3 border-t border-dashed border-line pt-3">
+          <span className="font-display font-bold">{t('bsTotalBalance')}</span>
+          <Lcd value={rupee(calc.totalBalancePaise)} size="md" ghost={calc.totalBalancePaise === 0} />
+        </div>
+        <p className="text-[11px] text-ink-3">{t('bsHint')}</p>
+      </div>
+    </Card>
+  );
+}
+
 function DayEndStrip({ calc }: { calc: WineDayCalc }) {
   const { t } = useStore();
   const share = (v: number) => (calc.salePaise > 0 ? Math.round((v / calc.salePaise) * 100) : 0);

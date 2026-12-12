@@ -3,6 +3,7 @@ import { CheckCircle2, Clock, Loader2, Pencil, PenLine, RefreshCw, Truck, Triang
 import { useStore } from '../lib/store';
 import { AttendanceError, attendanceApi, tripTotals, type DeliveryTrip, type TripCylinders, type TripsWork } from '../lib/attendance';
 import { cn, todayISO } from '../lib/util';
+import { OilSlips } from '../components/StaffDocs';
 import { Card } from '../components/ui';
 import { SignaturePad } from '../components/SignaturePad';
 
@@ -177,6 +178,8 @@ export function DeliveryTrips({ token, name, onLogout }: { token: string; name: 
           </div>
         )}
       </Card>
+
+      <OilSlips token={token} name={name} onLogout={onLogout} vehicleNo={open?.vehicleNo ?? work.trips[0]?.vehicleNo ?? ''} />
     </div>
   );
 }
@@ -334,7 +337,7 @@ function CloseTrip({
   cylName: (id: string) => string;
   dateTime: (iso: string) => string;
   onEdit: () => void;
-  onClose: (body: { cylinders: Record<string, Partial<TripCylinders>>; kmEnd: number; signature: string }) => Promise<void>;
+  onClose: (body: { cylinders: Record<string, Partial<TripCylinders>>; kmEnd: number; signature: string; note?: string }) => Promise<void>;
 }) {
   const { t } = useStore();
   const ids = Object.keys(trip.cylinders);
@@ -348,8 +351,11 @@ function CloseTrip({
   const totals = tripTotals({ cylinders: merged, kmStart: trip.kmStart, kmEnd: km });
   const tooManyFull = ids.filter((id) => merged[id].inFull > merged[id].outFull);
   const kmBad = km !== null && km < trip.kmStart;
-  const emptyShort = totals.sold - totals.inEmpty;
-  const ok = km !== null && !kmBad && !tooManyFull.length && !!signature;
+  // Sale = equivalent empty return: every cylinder sold should bring back one empty of the same type.
+  const mismatch = ids.filter((id) => merged[id].inEmpty !== merged[id].outFull - merged[id].inFull);
+  const [reason, setReason] = useState('');
+  const needReason = mismatch.length > 0 && !tooManyFull.length;
+  const ok = km !== null && !kmBad && !tooManyFull.length && !!signature && (!needReason || reason.trim().length >= 3);
 
   const set = (id: string, k: 'inFull' | 'inEmpty', n: number) => setBack((b) => ({ ...b, [id]: { ...b[id], [k]: n } }));
 
@@ -429,10 +435,41 @@ function CloseTrip({
           <TriangleAlert className="h-3.5 w-3.5" /> {t('tripTooManyFull')}
         </p>
       )}
-      {!tooManyFull.length && emptyShort !== 0 && (totals.inFull > 0 || totals.inEmpty > 0) && (
-        <p className="text-xs font-semibold text-warn">
-          {emptyShort > 0 ? t('tripEmptyShort').replace('{n}', String(emptyShort)) : t('tripEmptyExtra').replace('{n}', String(-emptyShort))}
-        </p>
+      {/* Total sale → equivalent empty return */}
+      {!tooManyFull.length && (
+        <div className={cn('rounded-xl border px-3 py-2.5 text-sm', mismatch.length ? 'border-warn/50 bg-warn-soft/40' : 'border-ok/40 bg-ok-soft/40')}>
+          <div className="flex items-center justify-between gap-2 font-semibold">
+            <span>
+              {t('tripSoldTotal')}: <b className="num">{totals.sold}</b>
+            </span>
+            <span>
+              {t('emptyShouldReturn')}: <b className="num">{totals.sold}</b> · {t('emptyCame')}: <b className="num">{totals.inEmpty}</b>
+            </span>
+          </div>
+          {mismatch.length === 0 ? (
+            <p className="mt-1 flex items-center gap-1 text-xs font-semibold text-ok">
+              <CheckCircle2 className="h-3.5 w-3.5" /> {t('emptyMatches')}
+            </p>
+          ) : (
+            <>
+              <ul className="mt-1 space-y-0.5 text-xs font-semibold text-warn">
+                {mismatch.map((id) => {
+                  const r = merged[id];
+                  const diff = r.inEmpty - (r.outFull - r.inFull);
+                  return (
+                    <li key={id}>
+                      {cylName(id)}: {diff < 0 ? t('tripEmptyShort').replace('{n}', String(-diff)) : t('tripEmptyExtra').replace('{n}', String(diff))}
+                    </li>
+                  );
+                })}
+              </ul>
+              <label className="mt-2 block">
+                <span className="label">{t('emptyReason')}</span>
+                <input className={cn('input', reason.trim().length < 3 && 'border-warn')} value={reason} maxLength={200} placeholder={t('emptyReasonPlaceholder')} onChange={(e) => setReason(e.target.value)} />
+              </label>
+            </>
+          )}
+        </div>
       )}
 
       <div className="grid grid-cols-2 gap-3">
@@ -454,7 +491,7 @@ function CloseTrip({
         disabled={!ok || busy}
         onClick={async () => {
           setBusy(true);
-          await onClose({ cylinders: back, kmEnd: km ?? 0, signature: signature! });
+          await onClose({ cylinders: back, kmEnd: km ?? 0, signature: signature!, ...(needReason ? { note: reason.trim() } : {}) });
           setBusy(false);
         }}
       >

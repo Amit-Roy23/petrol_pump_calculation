@@ -7,7 +7,7 @@ import { cn } from '../lib/util';
 import { Card } from '../components/ui';
 
 /** Hidden camera input: opens the back camera on a phone, a file picker elsewhere. */
-function CameraButton({ label, busy, disabled, onFile, tone = 'primary' }: { label: string; busy?: boolean; disabled?: boolean; onFile: (f: File) => void; tone?: 'primary' | 'ghost' }) {
+export function CameraButton({ label, busy, disabled, onFile, tone = 'primary' }: { label: string; busy?: boolean; disabled?: boolean; onFile: (f: File) => void; tone?: 'primary' | 'ghost' }) {
   const ref = useRef<HTMLInputElement>(null);
   return (
     <>
@@ -35,12 +35,16 @@ function CameraButton({ label, busy, disabled, onFile, tone = 'primary' }: { lab
  * photo to start it and an "after" photo when it's done. The owner and
  * manager see both photos in the register.
  */
-export function StaffDuties({ token, name, onLogout }: { token: string; name: string; onLogout: () => void }) {
+export function StaffDuties({ token, name, onLogout, title, hint }: { token: string; name: string; onLogout: () => void; title?: string; hint?: string }) {
   const { t, data } = useStore();
   const lang = data.settings.language;
   const [tasks, setTasks] = useState<DutyTask[]>([]);
   const [duties, setDuties] = useState<DutyRecord[] | null>(null);
   const [taskId, setTaskId] = useState('');
+  // "Other": the job is written by hand.
+  const [other, setOther] = useState('');
+  const isOther = taskId === 'other';
+  const canStart = !!taskId && (!isOther || other.trim().length >= 2);
   const [busy, setBusy] = useState<string>(''); // 'start' or a duty id
   const [error, setError] = useState('');
   // Photos taken on this phone, to show beside the job (the server keeps the real copies).
@@ -81,11 +85,13 @@ export function StaffDuties({ token, name, onLogout }: { token: string; name: st
     setBusy('start');
     setError('');
     try {
-      const photo = await photoToJpeg(file, [name, `${t('photoBefore')}: ${task.name}`, stampTime()]);
-      const r = await attendanceApi.dutyStart(token, task.id, photo);
+      const label = isOther ? other.trim() : task.name;
+      const photo = await photoToJpeg(file, [name, `${t('photoBefore')}: ${label}`, stampTime()]);
+      const r = await attendanceApi.dutyStart(token, task.id, photo, isOther ? other.trim() : undefined);
       setThumbs((m) => ({ ...m, [`${r.duty.id}:before`]: photo }));
       setDuties((d) => [r.duty, ...(d ?? [])]);
       setTaskId('');
+      setOther('');
     } catch (e) {
       fail(e);
     } finally {
@@ -130,9 +136,9 @@ export function StaffDuties({ token, name, onLogout }: { token: string; name: st
       <Card className="space-y-3 p-4">
         <div className="flex items-center gap-2">
           <Sparkles className="h-5 w-5 text-brand" />
-          <h2 className="font-display text-lg font-bold">{t('dutiesTitle')}</h2>
+          <h2 className="font-display text-lg font-bold">{title ?? t('dutiesTitle')}</h2>
         </div>
-        <p className="text-sm text-ink-2">{t('dutiesHint')}</p>
+        <p className="text-sm text-ink-2">{hint ?? t('dutiesHint')}</p>
         <label className="block">
           <span className="label">{t('dutyPick')}</span>
           <select className="input py-2.5 text-base" value={taskId} onChange={(e) => setTaskId(e.target.value)} aria-label={t('dutyPick')}>
@@ -140,13 +146,19 @@ export function StaffDuties({ token, name, onLogout }: { token: string; name: st
             {tasks.map((x, i) => (
               <option key={x.id} value={x.id}>
                 {i + 1}. {taskName(x)}
-                {doneIds.has(x.id) ? ' ✓' : ''}
+                {x.id !== 'other' && doneIds.has(x.id) ? ' ✓' : ''}
               </option>
             ))}
           </select>
         </label>
+        {isOther && (
+          <label className="block">
+            <span className="label">{t('dutyOtherWhat')}</span>
+            <input className="input py-2.5 text-base" value={other} maxLength={100} placeholder={t('dutyOtherPlaceholder')} onChange={(e) => setOther(e.target.value)} autoFocus />
+          </label>
+        )}
         <div className="grid grid-cols-2 gap-2">
-          <CameraButton label={t('photoBefore')} busy={busy === 'start'} disabled={!taskId || !!busy} onFile={(f) => void start(f)} />
+          <CameraButton label={t('photoBefore')} busy={busy === 'start'} disabled={!canStart || !!busy} onFile={(f) => void start(f)} />
           <button type="button" className="btn-ghost py-2.5" disabled title={t('dutyAfterLater')}>
             <Camera className="h-4 w-4" /> {t('photoAfter')}
           </button>

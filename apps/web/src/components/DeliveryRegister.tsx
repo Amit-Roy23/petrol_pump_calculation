@@ -143,6 +143,7 @@ export function DeliveryRegister({ date, refillQty }: { date: string; refillQty:
                         <span className="block text-ink-3">
                           {t('driverShort')}: {x.driverName || '—'}
                         </span>
+                        {x.note && <span className="mt-0.5 block max-w-[200px] whitespace-normal font-semibold text-warn">“{x.note}”</span>}
                       </td>
                       <td className="whitespace-nowrap px-2 py-2.5 text-xs leading-6">
                         {rows.map(([id]) => (

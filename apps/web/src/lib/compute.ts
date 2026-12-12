@@ -17,6 +17,7 @@ import type {
   Entry,
   Customer,
 } from './types';
+import { lubePaise as lubeSalePaise } from './shop';
 import { isValidReading, sumPaise, uid } from './util';
 
 /** A single nozzle dispensing more than this in one day is almost certainly a typo. */
@@ -210,6 +211,8 @@ interface CalcCore {
   otherInPaise: number;
   /** Customers' deposits towards dues taken during the shift (inside cash / P.T.M). */
   depositPaise: number;
+  /** Lubricants sold in the shift (money inside the cash / slips). */
+  lubePaise: number;
   /**
    * What the worker accounts for the fuel sold:
    * cash + P.T.M + card + other methods + dues + expenses − other cash in − deposits.
@@ -250,6 +253,7 @@ export interface SheetCalc {
   shiftExpensesPaise: number;
   otherInPaise: number;
   depositPaise: number;
+  lubePaise: number;
   collectedPaise: number;
   /** collected − sale. Negative = short, positive = excess. */
   diffPaise: number;
@@ -283,6 +287,8 @@ export interface DayCalc {
   shiftOtherInPaise: number;
   /** Due deposits workers took during shifts (already inside their cash / P.T.M). */
   shiftDepositPaise: number;
+  /** Lubricants sold in shifts (already inside their cash / slips). */
+  shiftLubePaise: number;
   /** All of today's expenses. */
   totalExpensesPaise: number;
   /** Today's sale minus all expenses. */
@@ -323,7 +329,9 @@ export function shiftWorked(sh: ShiftSheet): boolean {
     Object.values(sh.extra ?? {}).some((x) => x.length > 0) ||
     (sh.expenses ?? []).length > 0 ||
     (sh.otherIn ?? []).length > 0 ||
-    (sh.deposits ?? []).length > 0
+    (sh.deposits ?? []).length > 0 ||
+    (sh.lubes ?? []).length > 0 ||
+    (sh.gifts ?? []).length > 0
   );
 }
 
@@ -458,8 +466,10 @@ function computeShift(data: AppData, day: DayRecord, machine: Machine, shift: Sh
   const shiftExpensesPaise = sumPaise(shift.expenses ?? []);
   const otherInPaise = sumPaise(shift.otherIn ?? []);
   const depositPaise = sumPaise(shift.deposits ?? []);
-  const collectedPaise = shift.cashPaise + onlinePaise + cardPaise + duePaise + extraTotalPaise + shiftExpensesPaise - otherInPaise - depositPaise;
-  const expectedCashPaise = salePaise + otherInPaise + depositPaise - onlinePaise - cardPaise - extraTotalPaise - duePaise - shiftExpensesPaise;
+  const lubePaise = lubeSalePaise(shift.lubes);
+  // Lubricant money is in the handed-over cash / slips but isn't fuel sale.
+  const collectedPaise = shift.cashPaise + onlinePaise + cardPaise + duePaise + extraTotalPaise + shiftExpensesPaise - otherInPaise - depositPaise - lubePaise;
+  const expectedCashPaise = salePaise + otherInPaise + depositPaise + lubePaise - onlinePaise - cardPaise - extraTotalPaise - duePaise - shiftExpensesPaise;
   const filledNozzles = rows.filter((r) => r.status === 'ok').length;
   return {
     shift,
@@ -478,6 +488,7 @@ function computeShift(data: AppData, day: DayRecord, machine: Machine, shift: Sh
     shiftExpensesPaise,
     otherInPaise,
     depositPaise,
+    lubePaise,
     collectedPaise,
     expectedCashPaise,
     notesPaise: denominationTotal(shift.cashNotes ?? {}),
@@ -545,6 +556,7 @@ export function computeSheet(data: AppData, day: DayRecord, machine: Machine): S
     shiftExpensesPaise: sum('shiftExpensesPaise'),
     otherInPaise: sum('otherInPaise'),
     depositPaise: sum('depositPaise'),
+    lubePaise: sum('lubePaise'),
     collectedPaise,
     diffPaise: collectedPaise - salePaise,
     filledNozzles,
@@ -627,6 +639,7 @@ export function computeDay(data: AppData, day: DayRecord): DayCalc {
     shiftExpensesPaise,
     shiftOtherInPaise: add('otherInPaise'),
     shiftDepositPaise: add('depositPaise'),
+    shiftLubePaise: add('lubePaise'),
     totalExpensesPaise,
     netAfterExpensesPaise: salePaise - totalExpensesPaise,
     expectedCashPaise,

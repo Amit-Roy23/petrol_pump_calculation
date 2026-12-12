@@ -75,6 +75,17 @@ export function tripProblems(t: Pick<TripRecord, 'cylinders' | 'kmStart' | 'kmEn
   return p;
 }
 
+/**
+ * Every cylinder sold should bring back one empty of the same type
+ * (sale = equivalent empty return). Lists the types where it doesn't, with
+ * empties − sold (negative = empties short).
+ */
+export function emptyMismatch(t: Pick<TripRecord, 'cylinders'>): { id: string; sold: number; inEmpty: number; diff: number }[] {
+  return Object.entries(t.cylinders)
+    .map(([id, c]) => ({ id, sold: c.outFull - c.inFull, inEmpty: c.inEmpty, diff: c.inEmpty - (c.outFull - c.inFull) }))
+    .filter((x) => x.diff !== 0);
+}
+
 export interface TripStaff {
   id: string;
   name: string;
@@ -206,6 +217,8 @@ export async function tripClose(store: Store, me: TripStaff, body: TripCloseBody
   const next: TripRecord = { ...t, cylinders, kmEnd: km(body.kmEnd), note: body.note !== undefined ? str(body.note, 200) : t.note };
   const problems = tripProblems(next, true);
   if (problems.length) throw new WorkError(400, problems[0]);
+  // A new connection takes a cylinder without giving an empty, a customer may give the empty later… – the reason must be written.
+  if (emptyMismatch(next).length && !next.note) throw new WorkError(400, "Empty cylinders don't match the sale – write the reason");
   const at = now.toISOString();
   next.signatureId = randomUUID();
   next.closedAt = at;

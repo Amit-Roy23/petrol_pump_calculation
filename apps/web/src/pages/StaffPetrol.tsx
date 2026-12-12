@@ -10,6 +10,7 @@ import { Lcd, ProductTag, toneClass } from '../components/ui';
 import { NozzleRowView } from './DaySheet';
 import { StockStrip } from '../components/FuelStock';
 import { ShiftBreakdown, ShiftEndModal, ShiftMoney } from '../components/ShiftParts';
+import { staffAvail } from '../lib/shop';
 
 /* -------------------------------------------------------------------------- */
 /* "My shift" – petrol pump work a staff member does from their own login.     */
@@ -255,6 +256,7 @@ export function StaffPetrol({ token, onLogout }: { token: string; onLogout: () =
           day={day}
           machineId={selected.machine.id}
           shiftId={selected.shift.id}
+          shopAvail={staffAvail(work.shopAvail, day, work.me.id, selected.shift.id)}
           save={save}
           onBack={
             mine.length > 1 || selected.shift.submittedAt
@@ -410,6 +412,7 @@ function ShiftEditor({
   machineId,
   shiftId,
   save,
+  shopAvail,
   onBack,
   onReading,
   edit,
@@ -423,6 +426,7 @@ function ShiftEditor({
   machineId: string;
   shiftId: string;
   save: SaveState;
+  shopAvail: Record<string, number> | null;
   onBack?: () => void;
   onReading: (nozzleId: string, field: 'opening' | 'closing' | 'testing', value: string) => void;
   edit: (fn: (s: ShiftSheet) => void) => void;
@@ -581,7 +585,7 @@ function ShiftEditor({
         {/* Right: collections */}
         <div className="card p-4">
           <div className="mb-3 font-display font-bold">{t('collectionsTitle')}</div>
-          <ShiftMoney shift={shift} sc={sc} settings={settings} methods={methods} locked={locked} edit={edit} customers={customers} onNewCustomer={onNewCustomer} twoUp="sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2" />
+          <ShiftMoney shift={shift} sc={sc} settings={settings} methods={methods} locked={locked} edit={edit} customers={customers} onNewCustomer={onNewCustomer} twoUp="sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2" shopAvail={shopAvail} />
         </div>
       </div>
 

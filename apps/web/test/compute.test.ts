@@ -23,6 +23,7 @@ import { buildDueMessage, normalizePhone, waLink } from '../src/lib/whatsapp';
 import { fmtMinutes, hashPin as hashPinWeb, toSessions } from '../src/lib/attendance';
 import { staffFor, validateStaff } from '../src/lib/staff';
 import { computeWineDay, createWineDay, productUsed, sampleWine, wineCategoryOptions, wineOpeningStock } from '../src/lib/wine';
+import { availableTo, shopStock, SOAP_ID, staffAvail } from '../src/lib/shop';
 
 describe('notebook page 19/06/2026', () => {
   const data = sampleData();
@@ -777,5 +778,84 @@ describe('staff for petrol / LPG / wine', () => {
     all[0].phone = '98765 43210';
     expect(validateStaff(all, { ...base, phone: '+91 98765-43210' }, '1234')).toBe('duplicatePhone');
     expect(validateStaff(all, { ...base, phone: '91234 56789' }, '1234')).toBeNull();
+  });
+});
+
+describe('petrol pump lubricants and gift soap', () => {
+  function shopData() {
+    const data = sampleData();
+    data.settings.pumpShop = {
+      lubricants: [
+        { id: 'servo', name: 'Servo 4T', pricePaise: 42000, openingStock: 20, active: true },
+        { id: 'gear', name: 'Gear oil', pricePaise: 30000, openingStock: 5, active: true },
+      ],
+      soapOpeningStock: 50,
+    };
+    const day = data.days['2026-06-19'];
+    ensureShifts(day.sheets.m219);
+    return { data, day, sh: day.sheets.m219.shifts![0] };
+  }
+
+  it('lubricant money is handed over on top of the fuel sale – not short, not fuel sale', () => {
+    const { data, day, sh } = shopData();
+    const before = computeDay(data, day);
+    sh.lubes = [{ id: 'l1', itemId: 'servo', qty: 2, amountPaise: 84000 }];
+    sh.cashPaise += 84000;
+    const calc = computeDay(data, day);
+    const sc = calc.sheets[0].shifts[0];
+    expect(sc.lubePaise).toBe(84000);
+    expect(sc.expectedCashPaise).toBe(before.sheets[0].shifts[0].expectedCashPaise + 84000);
+    expect(sc.diffPaise).toBe(before.sheets[0].shifts[0].diffPaise);
+    expect(calc.salePaise).toBe(before.salePaise);
+    expect(calc.shiftLubePaise).toBe(84000);
+    // Gifts are free: no money effect.
+    sh.gifts = [{ id: 'g', carNo: 'WB1', oilPaise: 100000, qty: 2 }];
+    expect(computeDay(data, day).sheets[0].shifts[0].diffPaise).toBe(sc.diffPaise);
+  });
+
+  it('stock = opening + received − sold / given, carried day to day; a shift sees stock before its own sales', () => {
+    const { data, day, sh } = shopData();
+    day.shopIn = { lubes: { servo: 12 }, soap: 10 };
+    sh.lubes = [{ id: 'l1', itemId: 'servo', qty: 3, amountPaise: 126000 }];
+    sh.gifts = [{ id: 'g', carNo: 'WB1', oilPaise: 0, qty: 4 }];
+    const lines = shopStock(data, '2026-06-19');
+    const by = (id: string) => lines.find((l) => l.id === id)!;
+    expect(by('servo')).toMatchObject({ opening: 20, received: 12, out: 3, closing: 29 });
+    expect(by('gear')).toMatchObject({ opening: 5, received: 0, out: 0, closing: 5 });
+    expect(by(SOAP_ID)).toMatchObject({ opening: 50, received: 10, out: 4, closing: 56 });
+    // Next day opens with yesterday's closing.
+    const next = shopStock(data, '2026-06-20');
+    expect(next.find((l) => l.id === 'servo')!.opening).toBe(29);
+    expect(next.find((l) => l.id === SOAP_ID)!.opening).toBe(56);
+    // The shift being filled: its own sales are not yet taken off.
+    expect(availableTo(shopStock(data, '2026-06-19', sh.id))).toMatchObject({ servo: 32, soap: 60 });
+  });
+
+  it('staff phone: server stock minus my other shifts of the day', () => {
+    const { day, sh } = shopData();
+    sh.staffId = 'me';
+    sh.lubes = [{ id: 'l1', itemId: 'servo', qty: 1, amountPaise: 42000 }];
+    expect(staffAvail({ servo: 30, soap: 5 }, day, 'me', 'other-shift')).toEqual({ servo: 29, soap: 5 });
+    expect(staffAvail({ servo: 30, soap: 5 }, day, 'me', sh.id)).toEqual({ servo: 30, soap: 5 });
+    expect(staffAvail(null, day, 'me', sh.id)).toBeNull();
+  });
+});
+
+describe('wine balance sheet', () => {
+  it('cash in hand + bank (deposit + UPI + card) = total balance; a deposit only moves money', () => {
+    const data = sampleData();
+    const w = sampleWine();
+    data.settings.wine = w.settings;
+    data.wineDays = w.days;
+    const day = data.wineDays['2026-06-19'];
+    const c0 = computeWineDay(data, day);
+    expect(c0.cashInHandPaise).toBe(day.cashCountedPaise > 0 ? day.cashCountedPaise : c0.expectedCashPaise);
+    expect(c0.bankTotalPaise).toBe(c0.onlinePaise + c0.cardPaise);
+    expect(c0.totalBalancePaise).toBe(c0.cashInHandPaise + c0.bankTotalPaise);
+    day.bank = [{ id: 'b', label: 'SBI', amountPaise: 500000 }];
+    const c1 = computeWineDay(data, day);
+    expect(c1.cashInHandPaise).toBe(c0.cashInHandPaise - 500000);
+    expect(c1.bankTotalPaise).toBe(c0.bankTotalPaise + 500000);
+    expect(c1.totalBalancePaise).toBe(c0.totalBalancePaise);
   });
 });

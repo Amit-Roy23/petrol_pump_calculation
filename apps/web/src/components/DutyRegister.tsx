@@ -31,8 +31,11 @@ function BigPhoto({ id }: { id: string }) {
   return src ? <img src={src} alt="" className="w-full rounded-xl" /> : <Loader2 className="mx-auto my-10 h-6 w-6 animate-spin text-ink-3" />;
 }
 
-/** Owner / manager: every cleaning job at the pump with its before and after photo. */
-export function DutyRegister() {
+/**
+ * Owner / manager: every job with its before and after photo – the petrol
+ * pump's cleaning, or (business "lpg") the delivery boys' and godown keeper's activities.
+ */
+export function DutyRegister({ business = 'petrol' }: { business?: 'petrol' | 'lpg' }) {
   const { data, t, cloud } = useStore();
   const lang = data.settings.language;
   const today = todayISO();
@@ -51,14 +54,14 @@ export function DutyRegister() {
     setError('');
     setRows(null);
     try {
-      const r = await attendanceApi.dutyList(startOf(from), startOf(shiftDate(to, 1)));
+      const r = await attendanceApi.dutyList(startOf(from), startOf(shiftDate(to, 1)), business);
       setRows(r.duties);
       setTasks(r.tasks);
     } catch (e) {
       setError(e instanceof AttendanceError && e.status !== 0 ? e.message : t('cantReach'));
       setRows([]);
     }
-  }, [online, from, to, t]);
+  }, [online, from, to, t, business]);
 
   useEffect(() => {
     void load();
@@ -75,6 +78,7 @@ export function DutyRegister() {
   const name = (r: { taskName: string; taskNameBn: string }) => (lang === 'bn' && r.taskNameBn ? r.taskNameBn : r.taskName);
   const time = (iso: string) => new Date(iso).toLocaleTimeString(lang === 'bn' ? 'bn-IN' : 'en-IN', { hour: '2-digit', minute: '2-digit' });
   const day = (iso: string) => new Date(iso).toLocaleDateString(lang === 'bn' ? 'bn-IN' : 'en-IN', { weekday: 'short', day: '2-digit', month: 'short' });
+  const chips = tasks.filter((x) => x.id !== 'other');
   const doneTasks = new Set((rows ?? []).filter((r) => r.finishedAt && new Date(r.startedAt).toDateString() === new Date().toDateString()).map((r) => r.taskId));
 
   if (!online) return null;
@@ -85,17 +89,17 @@ export function DutyRegister() {
           <div className="flex items-start gap-2.5">
             <Sparkles className="mt-1 h-5 w-5 text-brand" />
             <div>
-              <h2 className="font-display text-base font-bold leading-7">{t('dutyRegisterTitle')}</h2>
-              <p className="text-xs text-ink-3">{t('dutyRegisterHint')}</p>
+              <h2 className="font-display text-base font-bold leading-7">{business === 'lpg' ? t('activityRegisterTitle') : t('dutyRegisterTitle')}</h2>
+              <p className="text-xs text-ink-3">{business === 'lpg' ? t('activityRegisterHint') : t('dutyRegisterHint')}</p>
             </div>
           </div>
           <button className="btn-quiet px-2" onClick={() => void load()} aria-label={t('retry')}>
             <RefreshCw className="h-4 w-4" />
           </button>
         </div>
-        {preset === 'today' && tasks.length > 0 && (
+        {preset === 'today' && chips.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
-            {tasks.map((x) => (
+            {chips.map((x) => (
               <span key={x.id} className={cn('chip px-2.5 py-1 text-[11px]', doneTasks.has(x.id) ? 'bg-ok-soft text-ok' : 'bg-sunk text-ink-3')}>
                 {doneTasks.has(x.id) ? '✓' : '○'} {lang === 'bn' && x.nameBn ? x.nameBn : x.name}
               </span>

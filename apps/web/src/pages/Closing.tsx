@@ -5,6 +5,7 @@ import { computeDay, NOTE_VALUES, visibleMethods } from '../lib/compute';
 import { cn, litresFmt, rupee } from '../lib/util';
 import { Card, DateNav, DiffBadge, Lcd, ProductTag, SectionTitle } from '../components/ui';
 import { LineItemsEditor } from '../components/EntryList';
+import { ShopStockCard } from '../components/ShopStockCard';
 
 export default function Closing() {
   const { data, date, getDay, updateDay, t } = useStore();
@@ -247,6 +248,8 @@ export default function Closing() {
           </Card>
         </div>
       </div>
+
+      <ShopStockCard date={date} locked={locked} />
 
       {/* Day summary */}
       <Card className="overflow-hidden">

@@ -72,11 +72,12 @@ function StaffApp({ token, name, onLogout }: { token: string; name: string; onLo
   }, [token, onLogout]);
 
   const tabs: [Tab, typeof Fingerprint, string][] = [['punch', Fingerprint, t('tabPunch')]];
-  if (me?.role === 'godown') tabs.push(['stock', Warehouse, t('tabStock')]);
-  else if (me?.role === 'delivery') tabs.push(['trips', Truck, t('tabTrips')]);
+  if (me?.role === 'godown') tabs.push(['stock', Warehouse, t('tabStock')], ['duties', Sparkles, t('tabActivity')]);
+  else if (me?.role === 'delivery') tabs.push(['trips', Truck, t('tabTrips')], ['duties', Sparkles, t('tabActivity')]);
   else if (me && me.parts.includes('petrol')) tabs.push(['shift', Gauge, t('myShiftTab')], ['duties', Sparkles, t('tabDuties')]);
+  const lpgRole = me?.role === 'godown' || me?.role === 'delivery';
   const current: Tab = tabs.some(([k]) => k === tab) ? tab : 'punch';
-  const subtitle = current === 'shift' ? t('myShiftTab') : current === 'duties' ? t('dutiesTitle') : current === 'trips' ? t('tripsTitle') : t('stockTitle');
+  const subtitle = current === 'shift' ? t('myShiftTab') : current === 'duties' ? (lpgRole ? t('activityTitle') : t('dutiesTitle')) : current === 'trips' ? t('tripsTitle') : t('stockTitle');
 
   return (
     <div className="paper flex min-h-screen justify-center px-4 pb-28 pt-6 sm:pt-10">
@@ -98,8 +99,8 @@ function StaffApp({ token, name, onLogout }: { token: string; name: string; onLo
               </button>
             </div>
             {current === 'shift' && <StaffPetrol token={token} onLogout={onLogout} />}
-            {current === 'duties' && <StaffDuties token={token} name={name} onLogout={onLogout} />}
-            {current === 'stock' && <GodownStock token={token} onLogout={onLogout} />}
+            {current === 'duties' && <StaffDuties token={token} name={name} onLogout={onLogout} {...(lpgRole ? { title: t('activityTitle'), hint: t('activityHint') } : {})} />}
+            {current === 'stock' && <GodownStock token={token} name={name} onLogout={onLogout} />}
             {current === 'trips' && <DeliveryTrips token={token} name={name} onLogout={onLogout} />}
           </div>
         )}

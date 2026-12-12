@@ -96,6 +96,47 @@ export interface Settings {
   lpg?: LpgSettings;
   /** Wine shop setup (optional for older data – see wineSettings()). */
   wine?: WineSettings;
+  /** Lubricants sold and soap given as a gift at the petrol pump (optional – see pumpShop()). */
+  pumpShop?: PumpShopSettings;
+}
+
+/** A lubricant (engine oil …) sold at the pump, counted in pieces (packs / bottles). */
+export interface Lubricant {
+  id: string;
+  name: string;
+  /** Selling price per piece, in paise (the staff app fills the amount with it). */
+  pricePaise: number;
+  /** Pieces in stock on the first day the app is used. */
+  openingStock: number;
+  active: boolean;
+}
+
+export interface PumpShopSettings {
+  lubricants: Lubricant[];
+  /** Gift soaps in stock on the first day the app is used. */
+  soapOpeningStock: number;
+}
+
+/** Lubricant sold in a shift: pieces and the money taken (inside the shift's cash / slips). */
+export interface LubeSale {
+  id: string;
+  itemId: string;
+  qty: number;
+  amountPaise: number;
+}
+
+/** Soap given free to a customer: vehicle, how much fuel (₹) they bought, soaps given. */
+export interface GiftEntry {
+  id: string;
+  carNo: string;
+  oilPaise: number;
+  qty: number;
+}
+
+/** Lubricants and soaps received into stock on a day (owner / manager). */
+export interface ShopIn {
+  lubes: Record<string, number>;
+  soap: number;
 }
 
 export interface NozzleReading {
@@ -145,6 +186,10 @@ export interface ShiftSheet {
   /** P.T.M machine report period, HH:MM. */
   ptmStart?: string;
   ptmEnd?: string;
+  /** Lubricants sold in the shift – their money is inside the cash / slips handed over. */
+  lubes?: LubeSale[];
+  /** Soaps given as a gift (no money). */
+  gifts?: GiftEntry[];
   remark: string;
   /** Shift closed ("Submit & close shift" by staff, or "End shift" by owner / manager). */
   submittedAt?: string;
@@ -213,6 +258,8 @@ export interface DayRecord {
   locked: boolean;
   updatedAt: string;
   stock?: DayStock;
+  /** Lubricants / gift soaps received today. */
+  shopIn?: ShopIn;
 }
 
 export interface Customer {
@@ -460,6 +507,8 @@ export interface WineDay {
   expenses: LineItem[];
   /** Cash physically counted at day end (0 = not counted yet). */
   cashCountedPaise: number;
+  /** Cash deposited in the bank today (balance sheet). */
+  bank?: LineItem[];
   remark: string;
   locked: boolean;
   updatedAt: string;

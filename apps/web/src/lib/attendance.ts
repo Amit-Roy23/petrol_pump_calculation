@@ -1,5 +1,5 @@
 import { tokenStore } from './api';
-import type { DayRecord, LpgStockMove, Machine, PaymentMethod, Product, ShiftSheet, ShiftTemplate } from './types';
+import type { DayRecord, LpgStockMove, Machine, PaymentMethod, Product, PumpShopSettings, ShiftSheet, ShiftTemplate } from './types';
 import type { RoundingMode } from '@petrolpump/shared';
 
 /** One punch as returned by the server (photo loaded separately). */
@@ -54,7 +54,10 @@ export interface PetrolWork {
     paymentMethods: PaymentMethod[];
     shiftTemplates: ShiftTemplate[];
     staff: { id: string; name: string; phone: string; active: boolean }[];
+    pumpShop?: PumpShopSettings;
   };
+  /** Lubricant / soap pieces in stock before my own shifts of the day (null = not kept). */
+  shopAvail?: Record<string, number> | null;
   customers: { id: string; name: string }[];
   day: DayRecord | null;
   /** Tank stock carried in from the day before (centilitres per product); null when the station doesn't keep stock. */
@@ -141,6 +144,25 @@ export interface DutyRecord {
   beforePhotoId: string;
   finishedAt: string | null;
   afterPhotoId: string | null;
+  /** petrol | delivery | godown (absent on early jobs = petrol). */
+  group?: 'petrol' | 'delivery' | 'godown';
+  note?: string;
+}
+
+/** LPG staff photo records: the delivery boy's oil slip, the godown keeper's SQC / IN-OUT register page. */
+export interface StaffDoc {
+  id: string;
+  kind: 'oil' | 'sqc' | 'inout';
+  business: string;
+  date: string;
+  staffId: string;
+  staffName: string;
+  at: string;
+  photoId: string;
+  amountPaise?: number;
+  vehicleNo?: string;
+  note: string;
+  costAddedAt?: string | null;
 }
 
 /** Cylinders of one type on a delivery trip. */
@@ -257,7 +279,10 @@ export const attendanceApi = {
   lpg: (token: string, date: string) => call<GodownWork>('lpg', { token, query: { date } }),
   lpgSave: (token: string, body: GodownSave) => call<{ ok: true; day: GodownWork['day'] }>('lpg-save', { token, method: 'POST', body }),
   duties: (token: string) => call<{ tasks: DutyTask[]; duties: DutyRecord[]; serverTime: string }>('duties', { token }),
-  dutyStart: (token: string, taskId: string, photo: string) => call<{ ok: true; duty: DutyRecord }>('duty-start', { token, method: 'POST', body: { taskId, photo } }),
+  dutyStart: (token: string, taskId: string, photo: string, note?: string) => call<{ ok: true; duty: DutyRecord }>('duty-start', { token, method: 'POST', body: { taskId, photo, ...(note ? { note } : {}) } }),
+  docs: (token: string) => call<{ kinds: StaffDoc['kind'][]; docs: StaffDoc[] }>('docs', { token }),
+  docAdd: (token: string, body: { kind: StaffDoc['kind']; date: string; photo: string; amountPaise?: number; vehicleNo?: string; note?: string }) => call<{ ok: true; doc: StaffDoc }>('doc-add', { token, method: 'POST', body }),
+  docDelete: (token: string, id: string) => call<{ ok: true }>('doc-delete', { token, method: 'POST', query: { id } }),
   dutyFinish: (token: string, id: string, photo: string) => call<{ ok: true; duty: DutyRecord }>('duty-finish', { token, method: 'POST', body: { id, photo } }),
   trips: (token: string) => call<TripsWork>('trips', { token }),
   tripStart: (token: string, body: TripInput) => call<{ ok: true; trip: DeliveryTrip }>('trip-start', { token, method: 'POST', body }),
@@ -268,7 +293,11 @@ export const attendanceApi = {
   tripList: (from: string, to: string) => call<{ trips: DeliveryTrip[] }>('trip-list', { token: tokenStore.get(), query: { from, to } }),
   tripEdit: (id: string, body: TripInput) => call<{ ok: true; trip: DeliveryTrip }>('trip-edit', { token: tokenStore.get(), method: 'POST', body: { ...body, id } }),
   tripDelete: (id: string) => call<{ ok: true }>('trip-delete', { token: tokenStore.get(), method: 'POST', query: { id } }),
-  dutyList: (from: string, to: string) => call<{ duties: DutyRecord[]; tasks: DutyTask[] }>('duty-list', { token: tokenStore.get(), query: { from, to } }),
+  dutyList: (from: string, to: string, business: 'petrol' | 'lpg' = 'petrol') =>
+    call<{ duties: DutyRecord[]; tasks: DutyTask[]; groups: Record<string, DutyTask[]> }>('duty-list', { token: tokenStore.get(), query: { from, to, business } }),
+  docList: (from: string, to: string) => call<{ docs: StaffDoc[] }>('doc-list', { token: tokenStore.get(), query: { from, to } }),
+  docCost: (id: string, added: boolean) => call<{ ok: true; doc: StaffDoc }>('doc-cost', { token: tokenStore.get(), method: 'POST', query: { id, added: added ? '1' : '0' } }),
+  docRemove: (id: string) => call<{ ok: true }>('doc-remove', { token: tokenStore.get(), method: 'POST', query: { id } }),
   list: (from: string, to: string) => call<{ punches: Punch[]; openShiftHours: number }>('list', { token: tokenStore.get(), query: { from, to } }),
   photo: (id: string) => call<{ data: string }>('photo', { token: tokenStore.get(), query: { id } }),
   remove: (id: string) => call<{ ok: true }>('delete', { token: tokenStore.get(), method: 'POST', query: { id } }),

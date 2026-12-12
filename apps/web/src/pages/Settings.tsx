@@ -14,6 +14,7 @@ import type { LpgSettings } from '../lib/types';
 import { cn, downloadFile, todayISO, uid } from '../lib/util';
 import { Card, Field, MoneyInput, SectionTitle, Segmented, toneClass } from '../components/ui';
 import { SyncBadge } from '../components/Gate';
+import { PumpShopSettingsCard } from '../components/PumpShopSettings';
 
 const TONES: FuelTone[] = ['petrol', 'diesel', 'premium', 'cng'];
 
@@ -148,6 +149,8 @@ export default function SettingsPage() {
 
       {business !== 'lpg' && <LpgSettingsCard />}
       {business !== 'wine' && <WineSettingsCard />}
+
+      <PumpShopSettingsCard />
 
       <AttendanceLocationCard />
 

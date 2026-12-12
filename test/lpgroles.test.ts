@@ -244,6 +244,8 @@ describe('cleaning duties', () => {
           { id: 'st1', name: 'Ramesh', phone: '9333333333', active: true, pinHash: hashPin('st1', '3333') },
           { id: 'st2', name: 'Suresh', phone: '9555555555', active: true, pinHash: hashPin('st2', '5555') },
           { id: 'gd1', name: 'Gopal', phone: '9111111111', active: true, role: 'godown', pinHash: hashPin('gd1', '1111') },
+          { id: 'dl1', name: 'Dilip', phone: '9666666666', active: true, role: 'delivery', pinHash: hashPin('dl1', '6666') },
+          { id: 'lp1', name: 'Lalu', phone: '9777777777', active: true, businesses: ['lpg'], pinHash: hashPin('lp1', '7777') },
         ],
       },
     });
@@ -263,6 +265,7 @@ describe('cleaning duties', () => {
       'Cleaning the toilet',
       'Cleaning the salesroom',
       'Cleaning the bedding',
+      'Other (write what you did)',
     ]);
     expect((await post('duty-start', token, { taskId: 'nope', photo })).status).toBe(400);
     expect((await post('duty-start', token, { taskId: 'clean-toilet', photo: 'data:image/png;base64,AAA' })).status).toBe(400);
@@ -290,9 +293,32 @@ describe('cleaning duties', () => {
     expect((await call(att, { url: '/api/attendance?action=duty-list', token })).status).toBe(403);
   });
 
-  it('cleaning jobs are for petrol staff only', async () => {
-    const token = await tokenOf('9111111111', '1111');
-    expect((await call(att, { url: '/api/attendance?action=duties', token })).status).toBe(403);
-    expect((await post('duty-start', token, { taskId: 'clean-toilet', photo })).status).toBe(403);
+  it('each role has its own activity list; "Other" needs the job written; LPG jobs go to the LPG register', async () => {
+    const g = await tokenOf('9111111111', '1111');
+    const gl = await call(att, { url: '/api/attendance?action=duties', token: g });
+    expect(gl.body.tasks.map((x: any) => x.id)).toEqual(['godown-clean', 'cyl-weight', 'oring-valve', 'other']);
+    // A petrol job isn't on the godown keeper's list.
+    expect((await post('duty-start', g, { taskId: 'clean-toilet', photo })).status).toBe(400);
+    expect((await post('duty-start', g, { taskId: 'other', photo, note: ' ' })).body.error).toMatch(/Write what/);
+    const o = await post('duty-start', g, { taskId: 'other', photo, note: 'Painted   the gate' });
+    expect(o.body.duty).toMatchObject({ business: 'lpg', group: 'godown', taskId: 'other', taskName: 'Painted the gate', note: 'Painted the gate' });
+    await post('duty-start', g, { taskId: 'oring-valve', photo });
+
+    const d = await tokenOf('9666666666', '6666');
+    const dl = await call(att, { url: '/api/attendance?action=duties', token: d });
+    expect(dl.body.tasks.map((x: any) => x.id)).toEqual(['car-wash', 'car-clean', 'other']);
+    expect((await post('duty-start', d, { taskId: 'car-wash', photo })).body.duty).toMatchObject({ business: 'lpg', group: 'delivery', taskName: 'Car washing' });
+    // LPG counter staff have no activity list.
+    expect((await call(att, { url: '/api/attendance?action=duties', token: await tokenOf('9777777777', '7777') })).status).toBe(403);
+
+    const s1 = await tokenOf('9333333333', '3333');
+    await post('duty-start', s1, { taskId: 'clean-toilet', photo });
+    const { token: owner } = issueToken();
+    const lpg = await call(att, { url: '/api/attendance?action=duty-list&business=lpg', token: owner });
+    expect(lpg.body.duties.map((x: any) => x.taskName).sort()).toEqual(['Car washing', 'O-ring / valve checking', 'Painted the gate']);
+    expect(lpg.body.tasks.map((x: any) => x.id)).toEqual(['car-wash', 'car-clean', 'godown-clean', 'cyl-weight', 'oring-valve', 'other']);
+    expect(Object.keys(lpg.body.groups)).toEqual(['delivery', 'godown']);
+    const petrol = await call(att, { url: '/api/attendance?action=duty-list', token: owner });
+    expect(petrol.body.duties.map((x: any) => x.taskName)).toEqual(['Cleaning the toilet']);
   });
 });
