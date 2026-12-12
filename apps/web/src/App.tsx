@@ -4,7 +4,7 @@ import { BarChart3, BriefcaseBusiness, Flame, LogOut, Fuel, Gauge, HandCoins, Ho
 import { useStore } from './lib/store';
 import { cn } from './lib/util';
 import type { TKey } from './lib/i18n';
-import { BrandMark } from './components/BrandMark';
+import { BrandMark, brandIconUrl } from './components/BrandMark';
 import { Login, SetupNeeded, Splash, SyncBadge } from './components/Gate';
 import Dashboard from './pages/Dashboard';
 import DaySheet from './pages/DaySheet';
@@ -121,8 +121,7 @@ function useThemeSync() {
   }, [pref]);
   useEffect(() => {
     document.documentElement.lang = data.settings.language;
-    document.title = `${data.settings.stationName} · Fuel Ledger`;
-  }, [data.settings.language, data.settings.stationName]);
+  }, [data.settings.language]);
 }
 
 function ScrollTop() {
@@ -189,6 +188,13 @@ function Shell() {
   const nav = isLpg ? LPG_NAV : isWine ? WINE_NAV : NAV;
   const bottomNav = business === 'petrol' || manager ? nav : [...nav, { to: '/settings', key: 'navSettings' as TKey, icon: SettingsIcon }];
   const title = isLpg ? lpgSettings(data).businessName : isWine ? wineSettings(data).shopName : data.settings.stationName;
+  const tagline = t(isLpg ? 'appTaglineLpg' : isWine ? 'appTaglineWine' : 'appTagline');
+  // Browser tab follows the business on screen: its name and its icon.
+  useEffect(() => {
+    document.title = `${title} · Fuel Ledger`;
+    const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (link) link.href = brandIconUrl(business);
+  }, [title, business]);
 
   // Staff punch page works on its own login – never behind the owner login.
   if (pathname === '/punch') return <StaffShell />;
@@ -210,10 +216,10 @@ function Shell() {
       {/* Desktop rail */}
       <aside className="no-print sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-line bg-surface/70 px-4 py-6 backdrop-blur lg:flex">
         <div className="flex items-center gap-3 px-2">
-          <BrandMark className="h-10 w-10 shrink-0" />
+          <BrandMark business={business} className="h-10 w-10 shrink-0" />
           <div className="min-w-0">
             <div className="truncate font-display text-[15px] font-extrabold leading-tight">{title}</div>
-            <div className="truncate text-xs text-ink-3">{t('appTagline')}</div>
+            <div className="truncate text-xs text-ink-3">{tagline}</div>
           </div>
         </div>
         <BusinessToggle className="mt-6" />
@@ -246,7 +252,7 @@ function Shell() {
         {/* Mobile top bar */}
         <header className="no-print sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-line bg-bg/85 px-4 py-3 backdrop-blur lg:hidden">
           <div className="flex min-w-0 items-center gap-2.5">
-            <BrandMark className="h-8 w-8 shrink-0" />
+            <BrandMark business={business} className="h-8 w-8 shrink-0" />
             <div className="hidden truncate font-display text-[15px] font-extrabold sm:block">{title}</div>
           </div>
           <BusinessToggle compact className="shrink-0" />

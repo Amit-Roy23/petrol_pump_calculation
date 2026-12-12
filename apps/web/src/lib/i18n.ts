@@ -1,5 +1,7 @@
 const en = {
   appTagline: 'Daily meter & collection ledger',
+  appTaglineLpg: "LPG daily sheet & stock",
+  appTaglineWine: "Wine shop sales & stock",
   navHome: 'Today',
   navSheet: 'Meter Sheet',
   navClosing: 'Day Closing',
@@ -784,6 +786,8 @@ export type TKey = keyof typeof en;
 
 const bn: Partial<Record<TKey, string>> = {
   appTagline: 'দৈনিক মিটার ও কালেকশন খাতা',
+  appTaglineLpg: "এলপিজি দৈনিক খাতা ও স্টক",
+  appTaglineWine: "ওয়াইন শপের বিক্রি ও স্টক",
   navHome: 'আজ',
   navSheet: 'মিটার শিট',
   navClosing: 'দিন শেষ',

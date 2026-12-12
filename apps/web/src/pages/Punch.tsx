@@ -88,7 +88,7 @@ function StaffApp({ token, name, onLogout }: { token: string; name: string; onLo
           <div className="space-y-4">
             <div className="flex items-center justify-between gap-3">
               <div className="flex min-w-0 items-center gap-3">
-                <BrandMark className="h-10 w-10 shrink-0" />
+                <BrandMark business={lpgRole ? 'lpg' : 'petrol'} className="h-10 w-10 shrink-0" />
                 <div className="min-w-0">
                   <div className="truncate font-display text-lg font-extrabold leading-tight">{name}</div>
                   <div className="truncate text-xs text-ink-3">{subtitle}</div>
@@ -325,7 +325,7 @@ function PunchScreen({ token, onLogout }: { token: string; onLogout: () => void 
       {/* Who */}
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <BrandMark className="h-10 w-10 shrink-0" />
+          <BrandMark business={part} className="h-10 w-10 shrink-0" />
           <div className="min-w-0">
             <div className="truncate font-display text-lg font-extrabold leading-tight">{status.staff.name}</div>
             <div className="truncate text-xs text-ink-3">{partName(part)}</div>
